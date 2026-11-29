@@ -1,5 +1,6 @@
-# src
+# 可复用平台代码
 
-按 `docs/architecture.md` 的层次建立 `platform/`、`transport/`、`sensors/`、`perception/`、`control/`、`mission/`、`safety/` 子目录。
+- `platform/camera/`：SC3336 RAW10 解包和 NV12 转换。
+- `sensors/mtf02/`：MTF-02P MSPv2 光流/测距解析及串口读取。
 
-先定义跨层接口，再填充具体实现；不要让任务状态机直接依赖板端设备文件。
+这些模块只提供数据采集和解析，不包含旧工程的视觉决策、飞控控制器或任务状态机。

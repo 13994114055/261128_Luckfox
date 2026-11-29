@@ -1,0 +1,7 @@
+{
+  "name": "luckfox-pico",
+  "url": "https://github.com/LuckfoxTECH/luckfox-pico.git",
+  "commit": "824b817f889c2cbff1d48fcdb18ab494a68f69d1",
+  "purpose": "RV1103/Luckfox SDK and BSP reference",
+  "install_dir": "sdk/luckfox-pico"
+}

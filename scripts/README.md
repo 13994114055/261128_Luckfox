@@ -1,3 +1,5 @@
-# scripts
+# 脚本
 
-放置编译、部署、启动和停止脚本。脚本必须打印目标板、程序版本和验证结果，危险操作不能默认执行。
+- `fetch_luckfox_sdk.sh`：按 `vendor/sdk-manifest.json` 获取固定版本 SDK；SDK 目录被 `.gitignore` 忽略。
+
+板端探针脚本放在对应应用目录，例如 `apps/camera_probe/capture-mini.sh`，避免把不同硬件验证步骤混成一个启动脚本。
