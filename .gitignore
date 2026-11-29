@@ -1,5 +1,8 @@
 # Luckfox / RV1103 SoC workspace
 
+# Personal AI collaboration instructions; keep local, do not publish
+/AGENTS.md
+
 # OS and editor files
 .DS_Store
 *.swp
