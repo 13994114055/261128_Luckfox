@@ -1,0 +1,87 @@
+# Luckfox / RV1103 SoC workspace
+
+# OS and editor files
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# C/C++ and general build outputs
+build/
+out/
+dist/
+.cache/
+*.o
+*.obj
+*.a
+*.so
+*.d
+*.dSYM/
+compile_commands.json
+
+# CMake / Make / Ninja generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+!*/Makefile
+.ninja_deps
+.ninja_log
+
+# Cross-compilation and packaging output
+*.elf
+*.map
+*.img
+*.squashfs
+*.tar
+*.tar.gz
+*.zip
+
+# Board-side runtime output and local logs
+logs/
+log/
+*.log
+*.pid
+*.sock
+
+# Captures and generated visual data
+captures/
+capture/
+frames/
+output/
+*.bmp
+*.jpg
+*.jpeg
+*.png
+*.yuv
+*.nv12
+*.h264
+*.h265
+
+# Downloaded SDKs, sysroots, and vendor archives
+sdk/
+sysroot/
+toolchain/
+third_party/build/
+downloads/
+
+# Large generated model artifacts; keep manifests/configuration in Git
+*.cvimodel
+*.onnx
+*.tflite
+*.pt
+*.pth
+*.bin
+
+# Local test artifacts
+coverage/
+pytest_cache/
+__pycache__/
+*.py[cod]
