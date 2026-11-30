@@ -6,6 +6,17 @@
 make -C tests
 ./tests/mtf02_test
 ./tests/raw10_test
+./tests/position_hold_adapter_test
+./tests/msp2_proto_test
+./tests/flight_state_snapshot_test
+./tests/sensor_manager_test
+./tests/msp_control_output_test
+./tests/mission_task_test
+./tests/flight_runtime_test
+make -C tests clean
 ```
+
+`make` 还会编译检查传输层、飞行状态层和传感器管理器，确保公共接口的依赖没有被悄悄破坏。
+其中 `camera_provider_compile_test` 只做主机侧编译检查，不宣称当前主机存在可用的 `/dev/video*` 硬件。
 
 测试程序是临时构建产物，不提交到 Git。
