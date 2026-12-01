@@ -17,6 +17,8 @@ make -C tests clean
 ```
 
 `make` 还会编译检查传输层、飞行状态层和传感器管理器，确保公共接口的依赖没有被悄悄破坏。
+
+C++ 的检测与标定工具用 CMake 构建（见 `src/perception/README.md`），不进 `make` 测试：`armor_detect_cli` 和 `calibrate_camera`。
 其中 `camera_provider_compile_test` 只做主机侧编译检查，不宣称当前主机存在可用的 `/dev/video*` 硬件。
 
 测试程序是临时构建产物，不提交到 Git。

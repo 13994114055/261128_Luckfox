@@ -6,6 +6,7 @@
 - `sensors/flight_state/`：把飞控 MSP 遥测转换成统一姿态接口。
 - `sensors/sensor_manager.*`：统一读取 MTF-02P、MSP 姿态和可选摄像头回调，生成带公共时间戳的 `SensorSnapshot`。
 - `estimation/`：光流、测距和姿态组合成速度/位置估计。
+- `perception/detect/`、`perception/pose/`：OpenCV 灯条检测与 solvePnP 位姿；检测器接口 `IArmorDetector` 预留给 YOLO。
 - `control/`：估计结果转换为控制意图。
 - `mission/`：穿门、撞击恢复和定点任务逻辑。
 - `transport/msp/`：上位机与 F722 飞控的 MSP 通信库源码。
