@@ -13,6 +13,8 @@ add_library(perception
     pose/armor_pose.cpp)
 target_include_directories(perception
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+           ${CMAKE_CURRENT_SOURCE_DIR}/detect
+           ${CMAKE_CURRENT_SOURCE_DIR}/pose
            ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(perception PUBLIC ${OpenCV_LIBS})
 
