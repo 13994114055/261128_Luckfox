@@ -6,6 +6,9 @@
 make -C tests
 ./tests/mtf02_test
 ./tests/raw10_test
+./tests/doorframe_profile_test
+./tests/impact_detector_test
+./tests/impact_recovery_test
 ./tests/position_hold_adapter_test
 ./tests/msp2_proto_test
 ./tests/flight_state_snapshot_test
@@ -20,3 +23,5 @@ make -C tests clean
 其中 `camera_provider_compile_test` 只做主机侧编译检查，不宣称当前主机存在可用的 `/dev/video*` 硬件。
 
 测试程序是临时构建产物，不提交到 Git。
+
+截至 2026-12-01，以上公共接口和门框应用层纯函数测试均已通过；这只证明主机侧逻辑和编译边界正确，不证明飞控接管、相机实时帧或撞击恢复已经通过飞行验证。

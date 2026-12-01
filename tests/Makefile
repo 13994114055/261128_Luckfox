@@ -3,7 +3,7 @@ CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_DEFAULT_SOURCE
 CPPFLAGS += -I../src/platform/camera -I../src/sensors/mtf02 -I../include/interfaces -I../include/transport/msp
 
 .PHONY: all clean
-all: mtf02_test raw10_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+all: mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
 
 mtf02_test: unit/mtf02_test.c ../src/sensors/mtf02/mtf02.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
@@ -11,6 +11,14 @@ mtf02_test: unit/mtf02_test.c ../src/sensors/mtf02/mtf02.c
 raw10_test: unit/raw10_test.c ../src/platform/camera/raw10.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
 
+doorframe_profile_test: unit/doorframe_profile_test.c ../src/mission/doorframe_profile.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+impact_recovery_test: unit/impact_recovery_test.c ../src/mission/impact_recovery.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+impact_detector_test: unit/impact_detector_test.c ../src/mission/impact_detector.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
 position_hold_adapter_test: unit/position_hold_adapter_test.c ../src/control/position_hold/position_hold_adapter.c ../src/control/position_hold/drone_position_hold_core.c ../src/control/position_hold/drone_vertical_estimator.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/control/position_hold -I../src/sensors/mtf02 -o $@ $^ -lm
 
@@ -52,4 +60,4 @@ camera_provider_compile_test: ../src/platform/camera/v4l2_raw10.c
 	@touch $@
 
 clean:
-	rm -f mtf02_test raw10_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+	rm -f mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
