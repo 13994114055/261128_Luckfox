@@ -1,68 +1,91 @@
 # MirocFly Luckfox SoC
 
-这是 MirocFly 新一代上位机方向的独立小仓库，面向 Luckfox / RV1103 类 SoC。上位机负责相机采集、视觉推理、目标选择、飞行任务决策和与飞控的通信；下位机负责姿态稳定、电机执行和飞行安全。
+这是 MirocFly 新一代上位机的独立 Git 仓库，面向 Luckfox / RV1103 类 SoC。它负责相机采集、视觉输入、任务逻辑和与飞控的通信；飞控负责姿态稳定、电机执行和最终安全。
 
-## 当前目标
+## 当前状态（2026-12-01）
 
-短期目标是建立可复现的 SoC 硬件验证和应用开发基础，依次验证：
+- 公共框架已经合并到远端 `main`：MSP v1/v2、MTF-02P、摄像头 provider、飞控状态快照、`SensorManager`、任务/运行时接口和旧定点核心适配器都已具备。
+- `zzx` 是当前门框应用开发分支，远端最新提交为 `5e9e99d`；已加入门框速度 profile、撞击检测器和“刹停 → 恢复水平 → 定点”的恢复状态骨架。
+- 主机侧测试全部通过；当前代码仍是主机 mock/离线验证，尚未宣称已在 Luckfox 与 Lyi F722 上完成完整联调。
+- 下位机是 Lyi F722 + Betaflight + AM32 四合一 + 4× DJI Neo1 电机。硬件已能独立稳定飞行约 2 分 40 秒，但上位机对接尚未完成。
+- `drone/` 是只读参考工程，只借鉴 SDK、目录和硬件验证方法，不沿用其业务状态机、控制参数或任务逻辑。
 
-1. SDK、交叉编译和板端部署；
-2. 相机采集和图像预览；
-3. 串口、网络和基础进程管理；
-4. 为后续视觉、控制和任务模块建立清晰接口。
+当前应用小目标是：在公共接口之上完成固定门框穿越任务的速度规划、撞击判定和受击恢复；门框目标速度暂按 **2.0 m/s**，门框旋转直径暂按 **550 mm**、角速度约 **0.8 rad/s**。这些都是开发假设，不是实机标定结论。队友负责目标搜索、YOLO 和启动位置，门框模块通过交接接口接入，不改队友内部逻辑。
 
-参考工程 `drone/` 只用于学习目录分层、SDK 记录和硬件验证方法；它的业务程序、状态机、控制参数和历史实验结论不作为本仓库的默认设计。
-
-## 目录约定
-
-```text
-Host_SoC/1_Luckfox/
-├── README.md          # 面向开发者的项目说明
-├── src/               # 可复用的 SoC 应用代码（后续建立）
-├── include/           # 公共接口和数据结构（后续建立）
-├── apps/              # 可执行程序入口（后续建立）
-├── experiments/       # 按日期或阶段记录的可复现实验
-├── scripts/           # 编译、部署、板端启动脚本
-├── docs/              # 协议、测量方法和设计记录
-└── .gitignore         # 本仓库的构建和本地文件规则
-```
-
-源码、脚本、接口定义、实验说明和必要的配置模板应提交。编译产物、板端日志、图像帧、下载的 SDK、工具链和大型生成模型不提交；应在 README 或实验说明中记录获取方式。
-
-## 开发环境
-
-- 主机：Linux，负责交叉编译、静态检查和离线测试；
-- 目标板：Luckfox / RV1103 类 SoC；
-- 下位机：Lyi F722 + AM32 四合一 ESC + DJI Neo1 电机（与本仓库的 SoC 代码分开维护）；
-- 上位机与飞控的通信协议、串口和端口号必须在对应实验文档中明确记录，不能只依赖个人记忆。
-
-## 如何运行
-
-当前仓库仍处于初始化阶段。每个可运行实验都应在自己的目录中提供：
+## 软件分层
 
 ```text
-README.md       # 目的、依赖、编译和验证判据
-Makefile 或 CMakeLists.txt
-src/ 或 app/    # 源码
-scripts/        # 部署到板端的脚本（如有）
+apps/                         # 可执行程序入口和生命周期管理
+include/interfaces/           # SensorSnapshot、ControlIntent 等公共数据结构
+include/transport/msp/        # MSP 对外接口
+src/platform/camera/          # V4L2/RAW10 provider
+src/transport/msp/            # MSP v1/v2 编解码、串口和遥测
+src/sensors/                  # MTF-02P、飞控状态和 SensorManager
+src/estimation/               # 光流、测距、姿态组合估计（逐步实现）
+src/control/                  # ControlIntent 和定点控制适配
+src/mission/                  # 任务契约、穿越/跟随任务、撞击检测/恢复骨架
+tests/                        # 主机侧单元测试和编译检查
+docs/                         # 架构、SDK、硬件验证和任务设计
+vendor/                       # SDK/BSP 获取记录，不放 SDK 本体
 ```
 
-典型流程是：
+公共数据流固定为：
+
+```text
+驱动/通信 → SensorManager → SensorSnapshot
+                                      ↓
+                               MissionTask
+                                      ↓
+                               ControlIntent
+                                      ↓
+                               MSP 输出层 → 飞控
+```
+
+任务模块不能直接打开摄像头、读取串口或发送 MSP；所有成员的导航代码都通过同一组公共接口读取摄像头、光流、测距和飞控状态。
+
+## 主机侧验证
+
+在本仓库根目录执行：
 
 ```bash
-make
-scp <程序> root@<板端IP>:/tmp/
-ssh root@<板端IP> /tmp/<程序> --help
+make -C tests clean
+make -C tests
+./tests/mtf02_test
+./tests/raw10_test
+./tests/doorframe_profile_test
+./tests/impact_detector_test
+./tests/impact_recovery_test
+./tests/position_hold_adapter_test
+./tests/msp2_proto_test
+./tests/msp_tele_test
+./tests/msp_control_output_test
+./tests/mission_task_test
+./tests/flight_runtime_test
+./tests/flight_state_snapshot_test
+./tests/sensor_manager_test
+make -C tests clean
 ```
 
-实际 IP、串口、库路径和启动参数必须以实验目录中的 README 为准。
+这些测试验证协议、数据转换、接口边界和纯数学任务逻辑，不等同于飞行验证。涉及接电池、改飞控配置、装桨和试飞时，必须另做风险记录。
 
-## 协作方式
+## SDK、硬件和部署
 
-- `main`：可复现、可共享的基线；
-- `codex/<topic>`：个人或 AI 辅助开发分支；
-- `teammate/<topic>`：队友功能分支；
-- 每个分支只解决一个清晰主题，合并前写明验证方式；
-- 不把个人配置、密钥、板端临时文件和生成物提交到远端。
+- SDK/BSP 获取记录：[`docs/sdk.md`](docs/sdk.md) 和 [`vendor/sdk-manifest.json`](vendor/sdk-manifest.json)。
+- 板级只读核验：[`docs/hardware-validation.md`](docs/hardware-validation.md)。
+- 架构边界：[`docs/architecture.md`](docs/architecture.md)。
+- 门框任务设计：[`docs/doorframe_transit_design.md`](docs/doorframe_transit_design.md)。
+- 当前目标与规划单一入口：[`docs/doorframe_mission_plan.md`](docs/doorframe_mission_plan.md)。
+- 系统架构与公共安全层：[`docs/system_architecture.md`](docs/system_architecture.md)。
+- 当前开发约定：[`docs/development.md`](docs/development.md)。
 
-`drone/` 位于父仓库中，是他人的只读参考工程；本小仓库不修改它，也不把它复制成新的可提交源码，除非明确记录来源和许可证。
+完整 SDK、交叉工具链、板端库、图像、日志和构建产物都不提交到本仓库。应用部署必须先主机编译，再上传临时目录并做板端只读自检。
+
+## 分支协作
+
+- `main`：公共、可复现的基线；只通过 Pull Request 合并已测试功能。
+- `zzx`：当前门框/撞击应用开发分支。
+- `zzp` 和其他队友分支：各自独立开发，互不影响。
+- 每天开发前先 `git fetch origin` 并更新自己的分支；功能测试通过后再提交和 push。
+- 不要删除 `zzx`，也不要在临时的 `codex/framework-main` 分支上继续开发。
+
+父目录中的 `drone/` 是独立的只读 Git 仓库；本仓库不修改、不提交、不上传它的内容。

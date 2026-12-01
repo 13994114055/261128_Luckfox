@@ -4,7 +4,7 @@
 
 `flight_runtime` 负责一次循环的固定顺序：读取快照 → 调用任务 → 发送有效控制意图。真实程序把 `read_snapshot` 接到 `SensorManager`，把 `send_control` 接到 MSP 输出适配器；测试程序可以注入 mock。
 
-具体视觉导航、穿门、撞击和返航逻辑属于应用层，应在各自功能分支实现同一个 `MissionTask` 回调，不进入公共框架。
+具体视觉导航、两种门框穿越和移动灯跟踪逻辑属于应用层，应在各自功能分支实现 `MissionTask` 回调。公共框架提供任务选择、统一快照、安全监督和恢复接口；安全监督可以覆盖任务输出。
 
 ## 门框任务规划
 
@@ -15,3 +15,19 @@
 撞击任务应从 `SensorSnapshot.flight.accel_raw_lsb` 计算相对基线的突变，并同时检查姿态/角速度和视觉条件。这里暂不写死 LSB 到 m/s² 的换算，因为不同 INAV/Betaflight 构建的 `MSP_RAW_IMU` 标定必须先在当前 F722 上实测确认。
 
 `impact_detector` 实现了这条链路中的纯信号判定：三轴原始加速度合成模长，经过启动样本预热、绝对阈值、相对基线阈值和冷却时间后产生一次性事件。它只报告“可能发生撞击”，不负责姿态恢复；后者仍由 `impact_recovery` 处理。
+
+`impact_recovery` 当前是最小状态骨架：`APPROACH → BRAKE → ATTITUDE → POSITION_HOLD`。只有检测到真实撞击后才停止继续执行穿门轨迹；它在 `BRAKE` 和 `ATTITUDE` 阶段停止继续增加前进速度，在 `ATTITUDE` 阶段等待姿态角和角速度连续满足门限，然后允许进入定点。门限、制动时间和稳定周期都是实验参数，尚未由 Lyi F722 实机日志标定。
+
+当前门框开发假设：门框法向相对水平向上 15°，旋转直径 550 mm、角速度约 0.8 rad/s，穿门速度先按 2.0 m/s。这些值只用于接口和离线测试设计。队友通过 `READY_TO_CROSS` 提供目标确认、启动位置、方向和稳定性；门框任务只负责速度曲线、撞击检测和恢复，并通过结果接口交回。真实加速度、准备距离和穿门瞬时速度必须由后续视频/IMU/飞控日志标定。
+
+## 固定任务类型
+
+当前任务类型由起飞前写入：
+
+```c
+MISSION_INCLINED_GATE = 1
+MISSION_VERTICAL_GATE = 2
+MISSION_LIGHT_TRACK = 3
+```
+
+两种门框共用穿越执行器，只替换固定目标配置。移动灯跟随使用独立执行器，但同样受 `SafetySupervisor` 和 `RecoveryManager` 监督。
