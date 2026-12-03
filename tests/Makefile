@@ -3,10 +3,13 @@ CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_DEFAULT_SOURCE
 CPPFLAGS += -I../src/platform/camera -I../src/sensors/mtf02 -I../include/interfaces -I../include/transport/msp
 
 .PHONY: all clean
-all: mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+all: mtf02_test mtf_link_test raw10_test doorframe_profile_test doorframe_transit_test impact_detector_test impact_recovery_test attitude_health_test safety_runtime_test flight_arm_test airborne_detector_test inverted_fall_detector_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test health_observation_test safety_supervisor_test recovery_manager_test safety_pipeline_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test flight_app_inverted_fall_test camera_provider_compile_test
 
 mtf02_test: unit/mtf02_test.c ../src/sensors/mtf02/mtf02.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+mtf_link_test: unit/mtf_link_test.c ../src/sensors/mtf02/mtf_link.c ../src/sensors/mtf02/mtf02.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -pthread -o $@ $^
 
 raw10_test: unit/raw10_test.c ../src/platform/camera/raw10.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
@@ -14,8 +17,29 @@ raw10_test: unit/raw10_test.c ../src/platform/camera/raw10.c
 doorframe_profile_test: unit/doorframe_profile_test.c ../src/mission/doorframe_profile.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
 
-impact_recovery_test: unit/impact_recovery_test.c ../src/mission/impact_recovery.c
+doorframe_transit_test: unit/doorframe_transit_test.c ../src/mission/doorframe_transit.c ../src/mission/doorframe_profile.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+impact_recovery_test: unit/impact_recovery_test.c ../src/mission/impact_recovery.c ../src/safety/attitude_health.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+attitude_health_test: unit/attitude_health_test.c ../src/safety/attitude_health.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
+
+safety_runtime_test: unit/safety_runtime_test.c ../src/safety/safety_runtime.c ../src/safety/health_observation.c ../src/safety/attitude_health.c ../src/safety/safety_pipeline.c ../src/safety/safety_supervisor.c ../src/safety/recovery_manager.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
+
+flight_arm_test: unit/flight_arm_test.c ../src/safety/flight_arm.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/safety -o $@ $^
+
+inverted_fall_detector_test: unit/inverted_fall_detector_test.c ../src/safety/inverted_fall_detector.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
+
+airborne_detector_test: unit/airborne_detector_test.c ../src/safety/airborne_detector.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+flight_app_inverted_fall_test: unit/flight_app_inverted_fall_test.c ../src/app/flight_app.c ../src/mission/flight_runtime.c ../src/mission/mission_task.c ../src/safety/flight_arm.c ../src/safety/airborne_detector.c ../src/safety/safety_runtime.c ../src/safety/health_observation.c ../src/safety/safety_pipeline.c ../src/safety/safety_supervisor.c ../src/safety/recovery_manager.c ../src/safety/attitude_health.c ../src/safety/inverted_fall_detector.c ../src/transport/msp/msp_control_output.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/app -I../src/mission -I../src/sensors -I../src/sensors/mtf02 -I../src/sensors/flight_state -pthread -o $@ $^ -lm
 
 impact_detector_test: unit/impact_detector_test.c ../src/mission/impact_detector.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
@@ -37,17 +61,29 @@ mission_task_test: unit/mission_task_test.c ../src/mission/mission_task.c
 flight_runtime_test: unit/flight_runtime_test.c ../src/mission/flight_runtime.c ../src/mission/mission_task.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../include/interfaces -o $@ $^
 
+health_observation_test: unit/health_observation_test.c ../src/safety/health_observation.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+safety_supervisor_test: unit/safety_supervisor_test.c ../src/safety/safety_supervisor.c ../src/safety/attitude_health.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+recovery_manager_test: unit/recovery_manager_test.c ../src/safety/recovery_manager.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+safety_pipeline_test: unit/safety_pipeline_test.c ../src/safety/safety_pipeline.c ../src/safety/safety_supervisor.c ../src/safety/recovery_manager.c ../src/safety/attitude_health.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
 flight_state_snapshot_test: unit/flight_state_snapshot_test.c ../src/sensors/flight_state/flight_state.c ../src/transport/msp/msp_tele.c ../src/transport/msp/msp_client.c ../src/transport/msp/msp_io.c ../src/transport/msp/msp_proto.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/sensors/flight_state -o $@ $^ -lm
 
-sensor_manager_test: unit/sensor_manager_test.c ../src/sensors/sensor_manager.c ../src/sensors/mtf02/mtf_link.c ../src/sensors/mtf02/mtf02.c ../src/sensors/flight_state/flight_state.c ../src/transport/msp/msp_snapshot.c ../src/transport/msp/msp_tele.c ../src/transport/msp/msp_client.c ../src/transport/msp/msp_io.c ../src/transport/msp/msp_proto.c
+sensor_manager_test: unit/sensor_manager_test.c ../src/sensors/sensor_manager.c ../src/safety/health_observation.c ../src/sensors/mtf02/mtf_link.c ../src/sensors/mtf02/mtf02.c ../src/sensors/flight_state/flight_state.c ../src/transport/msp/msp_snapshot.c ../src/transport/msp/msp_tele.c ../src/transport/msp/msp_client.c ../src/transport/msp/msp_io.c ../src/transport/msp/msp_proto.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/sensors -I../src/sensors/mtf02 -I../src/sensors/flight_state -pthread -o $@ $^ -lm
 
 transport_compile_test: ../src/transport/msp/msp_proto.c ../src/transport/msp/msp_io.c ../src/transport/msp/msp_client.c ../src/transport/msp/msp_tele.c ../src/transport/msp/msp_snapshot.c ../src/sensors/flight_state/flight_state.c
 	@for src in $^; do obj=/tmp/luckfox_$$(basename $$src .c).o; $(CC) $(CFLAGS) $(CPPFLAGS) -I../src/sensors/flight_state -c $$src -o $$obj || exit 1; rm -f $$obj; done
 	@touch $@
 
-sensor_manager_compile_test: ../src/sensors/sensor_manager.c ../src/sensors/mtf02/mtf_link.c ../src/sensors/flight_state/flight_state.c
+sensor_manager_compile_test: ../src/sensors/sensor_manager.c ../src/safety/health_observation.c ../src/sensors/mtf02/mtf_link.c ../src/sensors/flight_state/flight_state.c
 	@for src in $^; do obj=/tmp/luckfox_$$(basename $$src .c)_manager.o; $(CC) $(CFLAGS) $(CPPFLAGS) -I../src/sensors -I../src/sensors/mtf02 -I../src/sensors/flight_state -pthread -c $$src -o $$obj || exit 1; rm -f $$obj; done
 	@touch $@
 
@@ -60,4 +96,4 @@ camera_provider_compile_test: ../src/platform/camera/v4l2_raw10.c
 	@touch $@
 
 clean:
-	rm -f mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+	rm -f mtf02_test mtf_link_test raw10_test doorframe_profile_test doorframe_transit_test impact_detector_test impact_recovery_test attitude_health_test safety_runtime_test flight_arm_test airborne_detector_test inverted_fall_detector_test flight_app_inverted_fall_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test health_observation_test safety_supervisor_test recovery_manager_test safety_pipeline_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test

@@ -1,4 +1,5 @@
 #include "impact_recovery.h"
+#include "attitude_health.h"
 
 #include <math.h>
 #include <string.h>
@@ -8,16 +9,6 @@ static int impact_detected(const ImpactRecoveryConfig *config,
 {
     return input->accel_delta >= config->impact_accel_delta &&
            input->gyro_delta_dps >= config->impact_gyro_delta_dps;
-}
-
-static int attitude_stable(const ImpactRecoveryConfig *config,
-                           const ImpactRecoveryInput *input)
-{
-    return fabsf(input->roll_deg) <= config->recover_angle_deg &&
-           fabsf(input->pitch_deg) <= config->recover_angle_deg &&
-           fabsf(input->roll_rate_dps) <= config->recover_rate_dps &&
-           fabsf(input->pitch_rate_dps) <= config->recover_rate_dps &&
-           fabsf(input->yaw_rate_dps) <= config->recover_rate_dps;
 }
 
 void impact_recovery_init(ImpactRecovery *recovery)
@@ -44,7 +35,21 @@ void impact_recovery_step(ImpactRecovery *recovery,
         recovery->state = IMPACT_RECOVERY_ATTITUDE;
         recovery->state_since_ms = now_ms;
     } else if (recovery->state == IMPACT_RECOVERY_ATTITUDE) {
-        if (attitude_stable(config, input))
+        const AttitudeHealthInput attitude = {
+            .roll_deg = input->roll_deg,
+            .pitch_deg = input->pitch_deg,
+            .yaw_rate_dps = input->yaw_rate_dps,
+            .roll_rate_dps = input->roll_rate_dps,
+            .pitch_rate_dps = input->pitch_rate_dps,
+            .valid = 1,
+        };
+        const AttitudeHealthPolicy policy = {
+            .max_abs_angle_deg = config->recover_angle_deg,
+            .max_abs_rate_dps = config->recover_rate_dps,
+        };
+        uint8_t stable = 0;
+        (void)attitude_health_is_stable(&attitude, &policy, &stable);
+        if (stable)
             recovery->stable_cycles++;
         else
             recovery->stable_cycles = 0;

@@ -2,10 +2,12 @@
 
 这是 MirocFly 新一代上位机的独立 Git 仓库，面向 Luckfox / RV1103 类 SoC。它负责相机采集、视觉输入、任务逻辑和与飞控的通信；飞控负责姿态稳定、电机执行和最终安全。
 
-## 当前状态（2026-12-01）
+## 当前状态（2026-12-02）
 
 - 公共框架已经合并到远端 `main`：MSP v1/v2、MTF-02P、摄像头 provider、飞控状态快照、`SensorManager`、任务/运行时接口和旧定点核心适配器都已具备。
-- `zzx` 是当前门框应用开发分支，远端最新提交为 `5e9e99d`；已加入门框速度 profile、撞击检测器和“刹停 → 恢复水平 → 定点”的恢复状态骨架。
+- `zzx` 是当前门框应用开发分支，远端最新提交为 `463fac1`；已加入门框速度 profile、**穿门执行器 `doorframe_transit`**、撞击检测器，以及“刹停 → 恢复水平 → 定点”的恢复状态骨架。
+- **安全链路已接入应用**：`src/safety/`（健康观测、姿态稳定判定、安全监督、恢复状态机、`SafetyRuntime`）通过 `flight_app_enable_safety()` 挂进每拍主循环；串口重开走 `mtf_link` 的序号式重开，不切断传感器供电。
+- **已知缺口**（不要当成已具备）：恢复动作目前只产出标志位、没有翻译成 `ControlIntent`；`request_landing` 没有置位路径，降落状态实际不可达；`ATTITUDE` 恢复态无超时。详见 `AGENTS.md` 的“已知缺口”。
 - 主机侧测试全部通过；当前代码仍是主机 mock/离线验证，尚未宣称已在 Luckfox 与 Lyi F722 上完成完整联调。
 - 下位机是 Lyi F722 + Betaflight + AM32 四合一 + 4× DJI Neo1 电机。硬件已能独立稳定飞行约 2 分 40 秒，但上位机对接尚未完成。
 - `drone/` 是只读参考工程，只借鉴 SDK、目录和硬件验证方法，不沿用其业务状态机、控制参数或任务逻辑。
@@ -51,10 +53,18 @@ vendor/                       # SDK/BSP 获取记录，不放 SDK 本体
 make -C tests clean
 make -C tests
 ./tests/mtf02_test
+./tests/mtf_link_test
 ./tests/raw10_test
 ./tests/doorframe_profile_test
 ./tests/impact_detector_test
 ./tests/impact_recovery_test
+./tests/doorframe_transit_test
+./tests/attitude_health_test
+./tests/safety_runtime_test
+./tests/safety_supervisor_test
+./tests/recovery_manager_test
+./tests/safety_pipeline_test
+./tests/health_observation_test
 ./tests/position_hold_adapter_test
 ./tests/msp2_proto_test
 ./tests/msp_tele_test

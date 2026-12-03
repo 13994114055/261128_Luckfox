@@ -17,11 +17,16 @@ int flight_runtime_step(FlightRuntime *runtime,
     if (mission_task_step(&runtime->task, &snapshot, now_us, output) != 0)
         return -3;
 
+    if (runtime->safety_apply &&
+        runtime->safety_apply(runtime->safety_context, &snapshot, now_us,
+                              output) != 0)
+        return -4;
+
     if (!output->control_valid) return 0;
     if (!output->control.valid || !runtime->send_control)
-        return -4;
+        return -5;
     if (runtime->send_control(runtime->control_context,
                               &output->control) != 0)
-        return -5;
+        return -6;
     return 0;
 }

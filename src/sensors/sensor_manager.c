@@ -11,6 +11,7 @@ static void copy_mtf(const Mtf02Sample *in, OpticalFlowSample *out)
 {
     memset(out, 0, sizeof(*out));
     out->timestamp_us = in->received_us;
+    out->range_timestamp_us = in->range_received_us;
     out->flow_x = in->flow_x;
     out->flow_y = in->flow_y;
     out->flow_rate_x_rad_s = in->flow_rate_x_rad_s;
@@ -98,6 +99,26 @@ int sensor_manager_snapshot(SensorManager *manager, SensorSnapshot *snapshot,
     }
     snapshot->flight = manager->flight_state;
     return 0;
+}
+
+int sensor_manager_health_observation(const SensorSnapshot *snapshot,
+                                      const HealthSourceInput *msp_input,
+                                      const HealthObservationPolicy *policy,
+                                      uint64_t now_us,
+                                      HealthObservation *observation)
+{
+    HealthObservationInput input = {
+        .snapshot = snapshot,
+        .msp = msp_input,
+    };
+    return health_observation_from_snapshot(&input, policy, now_us,
+                                            observation);
+}
+
+int sensor_manager_reopen_flow_serial(SensorManager *manager)
+{
+    if (!manager || !manager->started) return -1;
+    return mtf_link_reopen_serial(&manager->mtf_link);
 }
 
 void sensor_manager_stop(SensorManager *manager)

@@ -25,7 +25,10 @@ typedef struct {
 } CameraFrame;
 
 typedef struct {
+    /* Timestamp of the latest optic-flow sample. */
     uint64_t timestamp_us;
+    /* Rangefinder packets arrive independently from optic-flow packets. */
+    uint64_t range_timestamp_us;
     int32_t flow_x;
     int32_t flow_y;
     float flow_rate_x_rad_s;
@@ -90,6 +93,12 @@ typedef struct {
     float yaw_rate_rad_s;
     float thrust_n;
     uint8_t thrust_valid;
+    uint16_t throttle_us;
+    uint8_t throttle_us_valid;
+    /* Optional autonomous arm command.  The MSP output layer maps this to
+     * AUX3 (channel 7) only when its configuration enables that channel. */
+    uint8_t arm;
+    uint8_t arm_valid;
     uint8_t valid;
 } ControlIntent;
 

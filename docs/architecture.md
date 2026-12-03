@@ -20,7 +20,7 @@ src/sensors/
   传感器输入和统一时间戳样本
   sensor_manager：单一硬件所有者，向所有上层模块发布 SensorSnapshot
 
-src/perception/
+src/perception/   （待建，尚未创建）
   后续视觉算法的输入输出边界
 
 src/control/
@@ -32,8 +32,8 @@ src/mission/
 src/safety/
   飞行健康监测、安全监督和故障降级
 
-src/recovery/
-  姿态恢复、定点、紧急降落、落地/倒置检测和反乌龟能力
+src/recovery/     （待建，尚未创建）
+  规划：姿态恢复、定点、紧急降落、落地/倒置检测和反乌龟能力
 ```
 
 上层依赖抽象接口，下层提供实现。例如任务状态机不应直接操作 `/dev/ttyS*`；它只产生 `ControlIntent`，由 `control` 和 `transport` 层负责编码和发送。
@@ -45,6 +45,9 @@ src/recovery/
 - 控制模块输出统一的控制意图，不依赖具体视觉算法。
 - 任务模块通过 `MissionTask` 接口读取 `SensorSnapshot` 并输出 `MissionStepOutput`；任务模块不直接接触硬件或 MSP。
 - 应用主循环通过 `FlightRuntime` 固定执行“读取快照 → 任务计算 → 发送控制”的顺序，真实设备和主机 mock 使用同一组回调边界。
+- 启用 `SafetyRuntime` 后，顺序扩展为“读取快照 → 任务计算 → 逐来源健康和姿态稳定判定 → 安全恢复覆盖 → 发送控制”；`FlightApp` 提供注册入口，但应用必须显式提供门限配置并启用它。
+- 安全恢复覆盖通过 `MissionStepOutput` 返回姿态恢复、取消前进、光流重获/上位机串口重开和定点请求；串口重开不切断传感器供电。
+  **注意当前实现边界**：这些字段只是“意图”，尚无消费方把它们翻译成 `ControlIntent`，实际效果是停发 RC；`request_landing` 字段已定义但**没有置位路径**，`RECOVERY_STATE_LANDING` 目前不可达。
 - `src/app/flight_app.*` 提供真实组件的绑定实现；它不改变任务逻辑，也不隐式打开设备或修改飞控配置。
 - 安全模块可以阻止控制输出，但不能绕过飞控的最终安全机制。
 - 每个硬件接口都要有主机侧 mock 或离线测试入口。
@@ -55,7 +58,7 @@ src/recovery/
 
 ## 当前任务边界
 
-`doorframe_profile` 只生成从静止到门框目标速度的参考速度；`impact_detector` 只根据原始加速度幅值突变报告候选撞击；`impact_recovery` 只表达“撞击后停止继续执行轨迹 → 恢复水平 → 速度接近 0 → 进入定点”的状态转换。它们都不直接操作硬件，也不代表已经完成真机验证。
+`doorframe_profile` 只生成从静止到门框目标速度的参考速度；`impact_detector` 只根据原始加速度幅值突变报告候选撞击；`attitude_health` 统一判断姿态角和角速度是否稳定；`impact_recovery` 只表达“撞击后停止继续执行轨迹 → 恢复水平 → 速度接近 0 → 进入定点”的状态转换。它们都不直接操作硬件，也不代表已经完成真机验证。
 
 公共层允许所有成员复用摄像头、MTF-02P、MSP 和定点适配器。队友通过交接接口提供门框已确认、启动位置已到达、方向和姿态已准备好的条件；门框模块不负责目标搜索、YOLO 或启动位置计算。门框完成穿越或撞击恢复后，通过结果接口交回队友。视觉目标选择、门框时序、撞击阈值、移动灯跟踪控制律和最终任务策略属于各自应用分支。所有任务共享 `SafetySupervisor` 与 `RecoveryManager`；安全监督可以限制或覆盖任务控制意图。完整规划见 [`system_architecture.md`](system_architecture.md)。
 

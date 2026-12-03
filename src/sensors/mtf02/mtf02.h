@@ -23,6 +23,7 @@ typedef struct {
     uint64_t flow_delta_us;
     float flow_rate_x_rad_s, flow_rate_y_rad_s;
     uint64_t range_received_ms;
+    uint64_t range_received_us;
     uint64_t received_ms;
     uint64_t received_us;
     int range_valid;
@@ -35,7 +36,7 @@ typedef struct {
     unsigned frame_length;
     unsigned expected_length;
     uint64_t last_flow_received_ms, last_flow_received_us;
-    uint64_t last_range_received_ms, last_byte_ms;
+    uint64_t last_range_received_ms, last_range_received_us, last_byte_ms;
     float flow_scale;
     Mtf02Sample sample;
     unsigned frames, checksum_errors, malformed_frames;

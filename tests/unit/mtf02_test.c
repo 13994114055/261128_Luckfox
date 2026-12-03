@@ -41,6 +41,7 @@ int main(void)
     assert(!mtf02_read(&s,1020,100,&out));
     assert(out.distance_mm==20 && out.range_quality==255 && out.flow_quality==67);
     assert(out.flow_delta_ms==20 && out.received_ms==1020 && out.range_received_ms==1000);
+    assert(out.received_us==1020000 && out.range_received_us==1000000);
     assert(out.flow_rate_x_rad_s==0);
     assert(mtf02_read(&s,1101,100,&out)<0); /* range expired before flow */
 

@@ -17,7 +17,8 @@ static void convert_flow(const OpticalFlowSample *in, Mtf02Sample *out)
     out->range_quality = in->range_quality;
     out->received_us = in->timestamp_us;
     out->received_ms = in->timestamp_us / 1000ULL;
-    out->range_received_ms = in->timestamp_us / 1000ULL;
+    out->range_received_us = in->range_timestamp_us;
+    out->range_received_ms = in->range_timestamp_us / 1000ULL;
     out->valid = in->flow_valid != 0;
     out->range_valid = in->range_valid != 0;
 }

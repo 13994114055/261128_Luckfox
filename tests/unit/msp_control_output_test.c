@@ -20,6 +20,10 @@ static MspControlOutputConfig config(int include_throttle)
     c.thrust_max_n = 4.0f;
     c.throttle_min_us = 1100;
     c.throttle_max_us = 1900;
+    c.aux1_placeholder_us = 1000;
+    c.aux2_placeholder_us = 1000;
+    c.aux3_disarmed_us = 1000;
+    c.aux3_armed_us = 2000;
     return c;
 }
 
@@ -49,6 +53,27 @@ int main(void)
     assert(msp_control_output_encode(&intent, &c, &command) == 0);
     assert(command.channel_count == 4 && command.override_mask == 0x0F);
     assert(command.channels[3] == 1500);
+
+    c.include_aux3 = 1;
+    intent.arm_valid = 1;
+    intent.arm = 0;
+    assert(msp_control_output_encode(&intent, &c, &command) == 0);
+    assert(command.channel_count == 7 && command.override_mask == 0x4F);
+    assert(command.channels[4] == 1000 && command.channels[5] == 1000);
+    assert(command.channels[6] == 1000);
+    intent.arm = 1;
+    assert(msp_control_output_encode(&intent, &c, &command) == 0);
+    assert(command.channels[6] == 2000);
+
+    intent.throttle_us_valid = 1;
+    intent.throttle_us = 1000;
+    assert(msp_control_output_encode(&intent, &c, &command) == 0);
+    assert(command.channels[3] == 1000);
+
+    intent.throttle_us_valid = 0;
+    MspControlOutputConfig invalid = config(0);
+    invalid.include_aux3 = 1;
+    assert(msp_control_output_encode(&intent, &invalid, &command) != 0);
 
     intent.thrust_valid = 0;
     assert(msp_control_output_encode(&intent, &c, &command) != 0);

@@ -5,6 +5,10 @@
 - `sensors/mtf02/`：MTF-02P MSPv2 光流/测距解析及串口读取。
 - `sensors/flight_state/`：把飞控 MSP 遥测转换成统一姿态接口。
 - `sensors/sensor_manager.*`：统一读取 MTF-02P、MSP 姿态和可选摄像头回调，生成带公共时间戳的 `SensorSnapshot`。
+- `sensor_manager_health_observation()`：把快照映射为逐来源健康观测；MSP 链路状态由调用方显式传入，不从姿态数据推断。
+- `safety/SafetyRuntime`：每个应用周期把快照的逐来源健康和姿态角/角速度判定送入 `SafetySupervisor`/`RecoveryManager`，再覆盖任务输出。
+- `FlightApp` 可选的欧拉角翻倒保护：在飞机被标记为空中且姿态样本新鲜时，总倾角严格超过 120°并持续 0.6 s 后锁存 AUX3 解锁低位和低油门；总倾角由 roll/pitch 合成。此保护只负责停桨，不负责反乌龟或落地判断。
+- 可选的测距离地判定：使用独立测距时间戳，只对新到达、有效、新鲜且达到安全层质量门限的样本累计时间；连续高于配置距离后锁存为空中，短暂低读数不会自动清除，需由调用方确认地面状态并重置。
 - `estimation/`：光流、测距和姿态组合成速度/位置估计。
 - `control/`：估计结果转换为控制意图。
 - `mission/`：穿门、撞击恢复和定点任务逻辑。

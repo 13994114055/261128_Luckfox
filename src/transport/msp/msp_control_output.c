@@ -13,11 +13,24 @@ static int valid_config(const MspControlOutputConfig *config)
             config->rate_limit_rad_s[i] <= 0.0f)
             return 0;
     }
+    if (config->include_aux3 && !config->include_throttle)
+        return 0;
     if (!config->include_throttle) return 1;
-    return isfinite(config->thrust_min_n) &&
-           isfinite(config->thrust_max_n) &&
-           config->thrust_min_n < config->thrust_max_n &&
-           config->throttle_min_us < config->throttle_max_us;
+    if (!isfinite(config->thrust_min_n) &&
+        !isfinite(config->thrust_max_n)) return 0;
+    if (!(config->thrust_min_n < config->thrust_max_n) ||
+        config->throttle_min_us >= config->throttle_max_us)
+        return 0;
+    if (!config->include_aux3) return 1;
+    return config->aux1_placeholder_us >= 900 &&
+           config->aux1_placeholder_us <= 2100 &&
+           config->aux2_placeholder_us >= 900 &&
+           config->aux2_placeholder_us <= 2100 &&
+           config->aux3_disarmed_us >= 900 &&
+           config->aux3_disarmed_us <= 2100 &&
+           config->aux3_armed_us >= 900 &&
+           config->aux3_armed_us <= 2100 &&
+           config->aux3_disarmed_us < config->aux3_armed_us;
 }
 
 static uint16_t map_rate(float rate, float limit,
@@ -55,8 +68,10 @@ int msp_control_output_encode(const ControlIntent *intent,
         !isfinite(intent->pitch_rate_rad_s) ||
         !isfinite(intent->yaw_rate_rad_s))
         return -1;
-    if (config->include_throttle &&
+    if (config->include_throttle && !intent->throttle_us_valid &&
         (!intent->thrust_valid || !isfinite(intent->thrust_n)))
+        return -1;
+    if (config->include_aux3 && !intent->arm_valid)
         return -1;
 
     memset(command, 0, sizeof(*command));
@@ -74,8 +89,21 @@ int msp_control_output_encode(const ControlIntent *intent,
                                     config->rc_max_us);
     command->channel_count = config->include_throttle ? 4 : 3;
     command->override_mask = config->include_throttle ? 0x0Fu : 0x07u;
-    if (config->include_throttle)
-        command->channels[3] = map_thrust(intent->thrust_n, config);
+    if (config->include_throttle) {
+        command->channels[3] = intent->throttle_us_valid
+                                   ? intent->throttle_us
+                                   : map_thrust(intent->thrust_n, config);
+    }
+    if (config->include_aux3) {
+        /* MSP_SET_RAW_RC is positional.  To reach AUX3 we must include the
+         * preceding AUX1/AUX2 slots, even though the FC mask excludes them. */
+        command->channels[4] = config->aux1_placeholder_us;
+        command->channels[5] = config->aux2_placeholder_us;
+        command->channels[6] = intent->arm ? config->aux3_armed_us
+                                           : config->aux3_disarmed_us;
+        command->channel_count = 7;
+        command->override_mask = 0x4Fu; /* AETR + channel 7 */
+    }
     return 0;
 }
 
@@ -86,5 +114,6 @@ int msp_control_output_send(msp_client_t *client,
     MspRcCommand command;
     if (!client || msp_control_output_encode(intent, config, &command) != 0)
         return -1;
-    return msp_client_send_rc(client, command.channels, command.channel_count);
+    return msp_client_send_rc(client, command.channels,
+                              command.channel_count) < 0 ? -1 : 0;
 }

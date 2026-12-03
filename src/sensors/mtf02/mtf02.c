@@ -72,6 +72,7 @@ static int decode_frame(Mtf02 *sensor, uint64_t now_us)
         sensor->sample.range_quality = payload[0];
         sensor->sample.distance_mm = read_i32(payload + 1);
         sensor->last_range_received_ms = now_ms;
+        sensor->last_range_received_us = now_us;
         ++sensor->range_frames;
         return 1;
     }
@@ -245,6 +246,7 @@ int mtf02_read(const Mtf02 *sensor, uint64_t now_ms,
     sample->received_ms = sensor->last_flow_received_ms;
     sample->received_us = sensor->last_flow_received_us;
     sample->range_received_ms = sensor->last_range_received_ms;
+    sample->range_received_us = sensor->last_range_received_us;
     if (sensor->last_range_received_ms && now_ms >= sensor->last_range_received_ms &&
         now_ms - sensor->last_range_received_ms <= max_age_ms)
         sample->range_valid = 1;

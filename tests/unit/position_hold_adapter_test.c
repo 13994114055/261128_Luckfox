@@ -11,6 +11,7 @@ static SensorSnapshot snapshot(uint64_t now_us)
     memset(&s, 0, sizeof(s));
     s.timestamp_us = now_us;
     s.flow.timestamp_us = now_us;
+    s.flow.range_timestamp_us = now_us;
     s.flow.flow_delta_us = 20000;
     s.flow.distance_mm = 1000;
     s.flow.flow_quality = 120;

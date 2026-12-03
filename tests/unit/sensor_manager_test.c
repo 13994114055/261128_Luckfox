@@ -29,6 +29,7 @@ int main(void)
     memset(&manager, 0, sizeof(manager));
     memset(&msp, 0, sizeof(msp));
     msp.io.fd = -1; /* force both snapshot and ATTITUDE requests to fail */
+    assert(sensor_manager_reopen_flow_serial(NULL) == -1);
     manager.msp = &msp;
     manager.started = 1;
     assert(pthread_mutex_init(&manager.mtf_link.mutex, NULL) == 0);
@@ -48,6 +49,25 @@ int main(void)
     assert(snapshot.flight.accel_valid == 0);
     assert(snapshot.flight.accel_timestamp_us == 9000000);
     assert(snapshot.flight.timestamp_us == 9000000);
+
+    const HealthObservationPolicy health_policy = {
+        .camera = {.max_age_us = 10000000},
+        .flow = {.max_age_us = 1000000},
+        .range = {.max_age_us = 1000000},
+        .attitude = {.max_age_us = 1000000},
+        .gyro = {.max_age_us = 1000000},
+        .accel = {.max_age_us = 1000000},
+        .msp = {.max_age_us = 1000000},
+    };
+    HealthSourceInput msp_input = {0};
+    HealthObservation health;
+    assert(sensor_manager_health_observation(&snapshot, &msp_input,
+                                             &health_policy, 9000000,
+                                             &health) == 0);
+    assert(health.camera.state == HEALTH_SOURCE_FRESH);
+    assert(health.flow.state == HEALTH_SOURCE_UNKNOWN);
+    assert(health.attitude.state == HEALTH_SOURCE_UNKNOWN);
+    assert(health.msp.state == HEALTH_SOURCE_UNKNOWN);
 
     sensor_manager_stop(&manager);
     pthread_mutex_destroy(&manager.mtf_link.mutex);
