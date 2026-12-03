@@ -47,7 +47,9 @@ src/recovery/     （待建，尚未创建）
 - 应用主循环通过 `FlightRuntime` 固定执行“读取快照 → 任务计算 → 发送控制”的顺序，真实设备和主机 mock 使用同一组回调边界。
 - 启用 `SafetyRuntime` 后，顺序扩展为“读取快照 → 任务计算 → 逐来源健康和姿态稳定判定 → 安全恢复覆盖 → 发送控制”；`FlightApp` 提供注册入口，但应用必须显式提供门限配置并启用它。
 - 安全恢复覆盖通过 `MissionStepOutput` 返回姿态恢复、取消前进、光流重获/上位机串口重开和定点请求；串口重开不切断传感器供电。
-  **注意当前实现边界**：这些字段只是“意图”，尚无消费方把它们翻译成 `ControlIntent`，实际效果是停发 RC；`request_landing` 字段已定义但**没有置位路径**，`RECOVERY_STATE_LANDING` 目前不可达。
+  **注意当前实现边界**：恢复字段只是“意图”，尚无控制器把它们翻译成姿态恢复/定点/降落 `ControlIntent`。输出被暂停时，`FlightRuntime` 不发送任务 RC 帧；若通过 `FlightApp` 启用了解锁控制，它会发低油门、AUX3 解锁低位的安全输出；没有启用时则不会由该周期补发安全 RC 帧。两者都不等于受控恢复。`request_landing` 字段已定义但没有置位路径。
+- `SafetySupervisor` 当前实际分类到 `NORMAL`、`TASK_WAIT` 或 `ATTITUDE_RECOVERY`；`AIRBORNE_HOLD`、`EMERGENCY` 是已定义但尚无分类路径的等级。`RecoveryManager` 已定义 `EXIT_CORRIDOR`、`LANDING`，但当前没有状态转移路径。
+- `FlightApp` 可选地绑定解锁、测距离地和翻倒停桨模块；这些是可复用应用组件，尚未由一个自主飞行程序完成组装。`apps/` 目前没有实际任务主程序。
 - `src/app/flight_app.*` 提供真实组件的绑定实现；它不改变任务逻辑，也不隐式打开设备或修改飞控配置。
 - 安全模块可以阻止控制输出，但不能绕过飞控的最终安全机制。
 - 每个硬件接口都要有主机侧 mock 或离线测试入口。
