@@ -20,7 +20,7 @@ int flight_app_init(FlightApp *app,
                     const MissionTask *task,
                     const MspControlOutputConfig *output_config)
 {
-    if (!app || !sensors || !msp || !task || !task->step || !output_config)
+    if (!app || !sensors || !msp || (task && !task->step) || !output_config)
         return -1;
     memset(app, 0, sizeof(*app));
     app->sensors = sensors;
@@ -28,12 +28,24 @@ int flight_app_init(FlightApp *app,
     app->output_config = *output_config;
     app->runtime.sensor_context = sensors;
     app->runtime.read_snapshot = read_snapshot;
-    app->runtime.task = *task;
+    if (task) app->runtime.task = *task;
     app->runtime.control_context = app;
     app->runtime.send_control = send_control;
     return 0;
 }
 
+/* Attach common monitoring and output arbitration without duplicating drivers,
+ * FC safety, recovery or mission-specific controllers. */
+int flight_app_set_policy(FlightApp *app, void *context,
+                           flight_context_update_fn update,
+                           flight_observe_fn observe,
+                           flight_output_resolve_fn resolve)
+{
+    if (!app) return -1;
+    return flight_runtime_set_policy(&app->runtime, context, update, observe, resolve);
+}
+
+/* Forward one tick; all actual output remains inside the shared runtime. */
 int flight_app_step(FlightApp *app,
                     uint64_t now_us,
                     MissionStepOutput *output)

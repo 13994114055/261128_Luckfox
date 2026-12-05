@@ -21,6 +21,7 @@ typedef struct {
     uint8_t request_position_hold;
     uint8_t request_landing;
     ControlIntent control;
+    TargetSearchMotion search_motion;
 } MissionStepOutput;
 
 typedef int (*mission_task_step_fn)(void *context,
