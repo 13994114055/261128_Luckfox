@@ -217,3 +217,11 @@ TAKEOFF_CHECK
 - F722 实机参数和试飞策略。
 
 公共框架只定义接口、数据结构、优先级和可测试的状态骨架；实测阈值和具体任务策略必须在应用分支验证后再提 Pull Request。
+
+## 8. zzp 目标监测与搜索接入
+
+`target_search.h` 定义公共搜索上下文、视觉关联结果、请求/授权/转换版本、监测事件及交接契约。`SensorSnapshot` 由公共提供者附加这些数据，任务不打开设备。`FlightRuntime` 可在开机无任务、导航和执行器期间执行常驻 observer，并在发送前调用公共最终仲裁。
+
+`target_monitor`、`search_coordinator` 和 `target_research` 按新版策略分别负责事实监测、搜索协议协调及获准后的搜索动作。搜索目的 A/B/C 在同一活动请求中保持，只有明确批准的转换事件改变目的；重新授权不新建请求、不重置总期限。当前动作限定为保持位置/高度和偏航扫描，允许集合与后续扩大预留接口。
+
+这些是 zzp 本地功能及必要的公共接口变更，不代表完整起飞/出库、MissionSelector、SafetySupervisor、RecoveryManager、目标关联或实机控制已经实现。公共接口与运行时变更应与负责人单独审查。详见 [`target_search_implementation.md`](target_search_implementation.md)。

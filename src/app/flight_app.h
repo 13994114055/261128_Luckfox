@@ -13,7 +13,8 @@ typedef struct {
 } FlightApp;
 
 /* Bind already-initialized hardware owners, a task, and explicit RC mapping.
- * This function does not open devices or change FC configuration. */
+ * This function does not open devices or change FC configuration. task may be
+ * NULL for boot-time observation; install an observer before stepping then. */
 int flight_app_init(FlightApp *app,
                     SensorManager *sensors,
                     msp_client_t *msp,
@@ -23,5 +24,11 @@ int flight_app_init(FlightApp *app,
 int flight_app_step(FlightApp *app,
                     uint64_t now_us,
                     MissionStepOutput *output);
+
+/* Install shared providers and final safety arbitration; no device is opened. */
+int flight_app_set_policy(FlightApp *app, void *context,
+                           flight_context_update_fn update_context,
+                           flight_observe_fn observe,
+                           flight_output_resolve_fn resolve_output);
 
 #endif
