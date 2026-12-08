@@ -2,15 +2,16 @@
 
 这是 MirocFly 新一代上位机的独立 Git 仓库，面向 Luckfox / RV1103 类 SoC。它负责相机采集、视觉输入、任务逻辑和与飞控的通信；飞控负责姿态稳定、电机执行和最终安全。
 
-## 当前状态（2026-12-01）
+## 当前状态（2026-12-05）
 
 - 公共框架已经合并到远端 `main`：MSP v1/v2、MTF-02P、摄像头 provider、飞控状态快照、`SensorManager`、任务/运行时接口和旧定点核心适配器都已具备。
-- `zzx` 是当前门框应用开发分支，远端最新提交为 `5e9e99d`；已加入门框速度 profile、撞击检测器和“刹停 → 恢复水平 → 定点”的恢复状态骨架。
-- 主机侧测试全部通过；当前代码仍是主机 mock/离线验证，尚未宣称已在 Luckfox 与 Lyi F722 上完成完整联调。
+- 目标搜索模块已提供常驻目标监测、搜索请求协调与 `target_research` 主机实现，公共上下文、观察和输出仲裁通过回调接入；实际视觉关联、安全恢复和控制合成由对应模块提供。
+- 门框任务模块已包含速度 profile、撞击检测器和“刹停 → 恢复水平 → 定点”的恢复状态骨架。
+- 项目按主机 mock/离线测试、板端验证和飞行联调逐步验证，尚未完成 Luckfox 与 Lyi F722 的完整联调。各模块的验证范围和结果见相应文档。
 - 下位机是 Lyi F722 + Betaflight + AM32 四合一 + 4× DJI Neo1 电机。硬件已能独立稳定飞行约 2 分 40 秒，但上位机对接尚未完成。
 - `drone/` 是只读参考工程，只借鉴 SDK、目录和硬件验证方法，不沿用其业务状态机、控制参数或任务逻辑。
 
-当前应用小目标是：在公共接口之上完成固定门框穿越任务的速度规划、撞击判定和受击恢复；门框目标速度暂按 **2.0 m/s**，门框旋转直径暂按 **550 mm**、角速度约 **0.8 rad/s**。这些都是开发假设，不是实机标定结论。队友负责目标搜索、YOLO 和启动位置，门框模块通过交接接口接入，不改队友内部逻辑。
+任务规划包括倾斜门框穿越、竖直门框穿越和可选的移动灯视觉跟随。目标搜索、视觉识别、启动位置规划、任务执行及安全恢复按模块分工，通过公共接口协作。门框任务当前采用目标速度 **2.0 m/s**、旋转直径 **550 mm**、角速度约 **0.8 rad/s** 作为开发假设，具体参数需经实机标定。
 
 ## 软件分层
 
@@ -61,6 +62,10 @@ make -C tests
 ./tests/msp_control_output_test
 ./tests/mission_task_test
 ./tests/flight_runtime_test
+./tests/target_monitor_test
+./tests/target_research_test
+./tests/target_search_runtime_test
+./tests/midterm_assessment_test
 ./tests/flight_state_snapshot_test
 ./tests/sensor_manager_test
 make -C tests clean
@@ -76,16 +81,26 @@ make -C tests clean
 - 门框任务设计：[`docs/doorframe_transit_design.md`](docs/doorframe_transit_design.md)。
 - 当前目标与规划单一入口：[`docs/doorframe_mission_plan.md`](docs/doorframe_mission_plan.md)。
 - 系统架构与公共安全层：[`docs/system_architecture.md`](docs/system_architecture.md)。
+- 目标搜索策略与接入：[`docs/target_search_strategy.md`](docs/target_search_strategy.md)、[`docs/target_search_implementation.md`](docs/target_search_implementation.md)。
+- 单机考核方案与接入：[`docs/midterm_assessment.md`](docs/midterm_assessment.md)、[`docs/midterm_assessment_implementation.md`](docs/midterm_assessment_implementation.md)。当前提供主机流程与扇区搜索，真实视觉和公共动作执行仍待接入。
 - 当前开发约定：[`docs/development.md`](docs/development.md)。
 
 完整 SDK、交叉工具链、板端库、图像、日志和构建产物都不提交到本仓库。应用部署必须先主机编译，再上传临时目录并做板端只读自检。
 
 ## 分支协作
 
-- `main`：公共、可复现的基线；只通过 Pull Request 合并已测试功能。
-- `zzx`：当前门框/撞击应用开发分支。
-- `zzp` 和其他队友分支：各自独立开发，互不影响。
-- 每天开发前先 `git fetch origin` 并更新自己的分支；功能测试通过后再提交和 push。
-- 不要删除 `zzx`，也不要在临时的 `codex/framework-main` 分支上继续开发。
+| 分支 | 职责 |
+|---|---|
+| `main` | 公共框架、统一接口和经过验证的共同基线 |
+| `zzp` | 目标监测、目标搜索及丢失目标重搜策略 |
+| `zzx` | 门框穿越、撞击检测及相关任务恢复 |
+| `cxy` | 视觉感知、目标检测后端及基于角点的目标位姿解算 |
+| 其他功能分支 | 按团队分工维护对应任务、平台适配或实验功能 |
+
+各功能分支以 `main` 为共同基线独立迭代，通过公共接口协作。开发前检查工作区并执行 `git fetch origin`，将适用的公共更新合入功能分支。
+
+功能通过主机测试和必要硬件验证后，通过 Pull Request 合并到 `main`。涉及公共接口的修改应说明兼容性，并与使用该接口的模块维护者同步。
+
+`zzp`、`zzx`、`cxy` 等长期功能分支由对应维护者管理。`codex/framework-main` 等临时集成分支按团队流程维护，持续开发使用对应功能分支。
 
 父目录中的 `drone/` 是独立的只读 Git 仓库；本仓库不修改、不提交、不上传它的内容。

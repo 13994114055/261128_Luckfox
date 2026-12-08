@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "target_search.h"
+#include "midterm_assessment_types.h"
 
 #define FLIGHT_GYRO_HISTORY_MAX 32u
 
@@ -67,6 +69,12 @@ typedef struct {
     CameraFrame camera;
     OpticalFlowSample flow;
     FlightState flight;
+    /* Enriched by a shared context provider, never filled by sensor drivers. */
+    TargetSearchContext search;
+    TargetVisionResult vision;
+    TargetMonitorReport target_observation;
+    TargetSearchCoordination search_coordination;
+    MidtermPublicState assessment;
 } SensorSnapshot;
 
 typedef struct {

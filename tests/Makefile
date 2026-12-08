@@ -1,9 +1,11 @@
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_DEFAULT_SOURCE
 CPPFLAGS += -I../src/platform/camera -I../src/sensors/mtf02 -I../include/interfaces -I../include/transport/msp
+TARGET_SEARCH_SOURCES = ../src/mission/target_search_common.c ../src/mission/target_monitor.c ../src/mission/search_coordinator.c ../src/mission/target_research.c ../src/mission/target_search_service.c
+MIDTERM_SOURCES = ../src/mission/midterm_assessment.c $(TARGET_SEARCH_SOURCES) ../src/mission/flight_runtime.c ../src/mission/mission_task.c
 
 .PHONY: all clean
-all: mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+all: mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test target_monitor_test target_research_test target_search_runtime_test midterm_assessment_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
 
 mtf02_test: unit/mtf02_test.c ../src/sensors/mtf02/mtf02.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
@@ -37,6 +39,18 @@ mission_task_test: unit/mission_task_test.c ../src/mission/mission_task.c
 flight_runtime_test: unit/flight_runtime_test.c ../src/mission/flight_runtime.c ../src/mission/mission_task.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../include/interfaces -o $@ $^
 
+target_monitor_test: unit/target_monitor_test.c ../src/mission/target_monitor.c ../src/mission/target_search_common.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+target_research_test: unit/target_research_test.c $(TARGET_SEARCH_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+target_search_runtime_test: unit/target_search_runtime_test.c $(TARGET_SEARCH_SOURCES) ../src/mission/flight_runtime.c ../src/mission/mission_task.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+midterm_assessment_test: unit/midterm_assessment_test.c $(MIDTERM_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
 flight_state_snapshot_test: unit/flight_state_snapshot_test.c ../src/sensors/flight_state/flight_state.c ../src/transport/msp/msp_tele.c ../src/transport/msp/msp_client.c ../src/transport/msp/msp_io.c ../src/transport/msp/msp_proto.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/sensors/flight_state -o $@ $^ -lm
 
@@ -60,4 +74,4 @@ camera_provider_compile_test: ../src/platform/camera/v4l2_raw10.c
 	@touch $@
 
 clean:
-	rm -f mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
+	rm -f mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test target_monitor_test target_research_test target_search_runtime_test midterm_assessment_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test

@@ -2,9 +2,22 @@
 
 `mission_task` 定义任务模块的公共调度契约。任务只接收 `SensorSnapshot`，填充 `MissionStepOutput`；它不能打开摄像头、MTF-02P 或 MSP，也不能直接发送控制指令。
 
-`flight_runtime` 负责一次循环的固定顺序：读取快照 → 调用任务 → 发送有效控制意图。真实程序把 `read_snapshot` 接到 `SensorManager`，把 `send_control` 接到 MSP 输出适配器；测试程序可以注入 mock。
+`flight_runtime` 负责一次循环的固定顺序：读取快照 → 公共上下文 → 常驻观察 → 当前任务 → 公共输出仲裁 → 发送有效意图。真实程序把 `read_snapshot` 接到 `SensorManager`，把 `send_control` 接到 MSP 输出适配器；测试程序可以注入 mock。无任务时可安装观察者运行开机监测。
 
 具体视觉导航、两种门框穿越和移动灯跟踪逻辑属于应用层，应在各自功能分支实现 `MissionTask` 回调。公共框架提供任务选择、统一快照、安全监督和恢复接口；安全监督可以覆盖任务输出。
+
+## 目标监测与搜索（zzp）
+
+- `target_monitor` 常驻维护原目标缺失/恢复证据和事件，不输出控制。
+- `search_coordinator` 处理搜索请求、授权、目的转换和交接裁决，不替代安全监督/恢复。
+- `target_research.c/.h` 执行 A 首次搜索、B 找回原目标、C 主动寻找可信目标及候选/交接状态机。
+- `target_search_service` 提供独立于选中任务的 observer，详细结果写入统一快照；`target_research_mission_task` 适配现有任务接口。
+
+当前只输出公共定点/偏航请求，没有真实 YOLO、身份关联、完整安全恢复或实机控制合成。实际任务选择与控制权应用由公共层负责。策略来源见 [`target_search_strategy.md`](../../docs/target_search_strategy.md)，接入、计时口径与验证边界见 [`target_search_implementation.md`](../../docs/target_search_implementation.md)。
+
+## 单机考核（zzp）
+
+考核模式提供`midterm_assessment.c/.h`，复用目标监测、搜索及交接状态机，并向公共层请求起飞、准备位置、扇区对准、返航和降落。单机60秒考核期限在搜索仲裁前检查；正常返航先到起点上方R，稳定后申请降落。当前是主机流程实现，真实视觉及公共执行接入仍待完成，见[`midterm_assessment_implementation.md`](../../docs/midterm_assessment_implementation.md)。
 
 ## 门框任务规划
 
