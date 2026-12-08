@@ -1,4 +1,5 @@
 #include "target_monitor.h"
+#include <math.h>
 #include <string.h>
 
 /* Clear only consecutive fragments, retaining memory and latched loss. A
@@ -30,7 +31,8 @@ static int update_vision(TargetMonitor *m, const SensorSnapshot *s, uint64_t now
     const TargetVisionResult *v = &s->vision;
     m->report.new_result = 0;
     if (!s->camera.valid || !ts_fresh(s->camera.timestamp_us, now, m->config.camera_age_us) ||
-        v->processing == TS_VISION_ERROR) return 0;
+        v->processing == TS_VISION_ERROR ||
+        (s->search.require_live_vision && v->source != TS_VISION_SOURCE_LIVE)) return 0;
     if (v->processing == TS_VISION_READY) {
         if (!ts_epoch_equal(v->epoch, s->search.epoch) || !v->capture_us || v->capture_us > now ||
             v->capture_us > s->camera.timestamp_us || v->count > TARGET_SEARCH_CANDIDATES_MAX)
@@ -46,7 +48,12 @@ static int update_vision(TargetMonitor *m, const SensorSnapshot *s, uint64_t now
             m->interrupted = 0;
         }
     }
-    if (m->interrupted || !ts_epoch_equal(m->cached.epoch, s->search.epoch) ||
+    if (m->interrupted || (s->search.require_live_vision &&
+        m->cached.source != TS_VISION_SOURCE_LIVE) ||
+        (s->search.sector.enabled && (!m->cached.capture_yaw_valid ||
+         !isfinite(m->cached.capture_yaw_deg) ||
+         m->cached.yaw_reference != s->search.yaw_reference)) ||
+        !ts_epoch_equal(m->cached.epoch, s->search.epoch) ||
         !ts_fresh(m->last_capture_us, now, m->config.vision_age_us)) return 0;
     m->report.vision = m->cached;
     return 1;

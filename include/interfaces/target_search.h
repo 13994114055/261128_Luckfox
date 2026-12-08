@@ -5,6 +5,7 @@
 
 #define TARGET_SEARCH_CANDIDATES_MAX 8u
 #define TARGET_SEARCH_FLIGHT_BUDGET_US 150000000ULL
+#define TARGET_SEARCH_SECTOR_BINS 181u
 
 typedef struct { uint64_t flight, mission, target; } TargetSearchEpoch;
 typedef enum { TS_OWNER_NONE, TS_OWNER_HOLD, TS_OWNER_NAVIGATION,
@@ -17,6 +18,17 @@ typedef enum { TS_PURPOSE_NONE, TS_PURPOSE_A, TS_PURPOSE_B,
 typedef enum { TS_POLICY_PENDING, TS_POLICY_DENY, TS_POLICY_ALLOW } TargetSearchPolicy;
 typedef enum { TS_VISION_NONE, TS_VISION_PENDING, TS_VISION_READY,
                TS_VISION_ERROR } TargetVisionProcessing;
+typedef enum { TS_VISION_SOURCE_UNSPECIFIED, TS_VISION_SOURCE_LIVE,
+               TS_VISION_SOURCE_TEST, TS_VISION_SOURCE_REPLAY } TargetVisionSource;
+
+/* Optional bounded scan grant. Angles use the same right-positive yaw frame as
+ * shared flight feedback. The provider freezes center/bounds for each grant. */
+typedef struct {
+    uint8_t enabled, valid, purpose_c;
+    uint64_t grant_id, yaw_reference, deadline_us;
+    float center_deg, left_deg, right_deg;
+    float boundary_margin_deg;
+} TargetSearchSector;
 typedef enum { TS_MATCH_NONE, TS_MATCH_ORIGINAL, TS_MATCH_OTHER,
                TS_MATCH_UNCERTAIN } TargetAssociation;
 typedef enum { TS_REPLY_NONE, TS_REPLY_ACCEPT, TS_REPLY_REJECT } TargetHandoffReply;
@@ -41,6 +53,10 @@ typedef struct {
     TargetAssociation original_relation;
     unsigned count;
     TargetCandidate candidates[TARGET_SEARCH_CANDIDATES_MAX];
+    TargetVisionSource source;
+    uint8_t capture_yaw_valid;
+    float capture_yaw_deg;
+    uint64_t yaw_reference;
 } TargetVisionResult;
 
 /* Written by the public scheduler/safety layer, not by target detection.
@@ -65,6 +81,14 @@ typedef struct {
     uint64_t reply_request_id, reply_proposal_id;
     TargetHandoffReply reply;
     TargetSearchEpoch reply_epoch;
+    /* Zero preserves the original full-lap API. Managed admission and an outer
+     * deadline let a mode constrain search without asserting actual ownership. */
+    uint8_t session_managed, session_enabled, require_live_vision;
+    uint8_t departure_optional;
+    uint64_t outer_deadline_us;
+    TargetSearchSector sector;
+    /* The execution provider echoes the committed handoff it actually started. */
+    uint64_t execution_request_id, execution_proposal_id;
 } TargetSearchContext;
 
 typedef struct {
@@ -102,6 +126,7 @@ typedef struct {
     TargetSearchPurpose purpose;
     TargetSearchOwner return_owner;
     uint8_t valid;
+    TargetSearchSector sector;
 } TargetSearchAuthorization;
 
 typedef enum { TS_HANDOFF_NONE, TS_HANDOFF_PENDING, TS_HANDOFF_COMMITTED,
@@ -139,6 +164,7 @@ typedef struct {
     TargetSearchEpoch epoch;
     uint64_t request_id, lease_version;
     float yaw_rate_rad_s;
+    TargetSearchSector sector;
 } TargetSearchMotion;
 
 typedef enum { TS_RESEARCH_IDLE, TS_RESEARCH_WAIT_READY, TS_RESEARCH_SHORT_WAIT,
@@ -158,10 +184,15 @@ typedef struct {
     TargetCandidate candidate;
     uint8_t target_confirmed, ready_to_execute;
     uint8_t conversion_requested, expansion_requested, withdraw_proposal;
-    uint64_t proposal_id, proposal_deadline_us;
+    uint64_t proposal_id, proposal_deadline_us, proposal_lease_version;
     /* Fixed validity limits published before public handoff arbitration. */
     uint64_t candidate_deadline_us, motion_deadline_us;
     float covered_deg;
+    /* Sector coverage is a bounded set of fresh source-image heading bins,
+     * independent of the aircraft's travelled/oscillated angular distance. */
+    uint64_t coverage_grant_id;
+    float covered_left_deg, covered_right_deg;
+    uint8_t coverage_bins[TARGET_SEARCH_SECTOR_BINS];
 } TargetResearchReport;
 
 #endif

@@ -48,7 +48,8 @@ int flight_runtime_step(FlightRuntime *runtime,
         if (!resolved.valid) return 0;
     } else {
         if (output->search_motion.valid || output->request_position_hold ||
-            output->request_landing) return -7;
+            output->request_landing || output->assessment.assessment_id ||
+            output->assessment.action.valid) return -7;
         if (!output->control_valid) return 0;
         if (!output->control.valid) return -4;
         resolved = output->control;

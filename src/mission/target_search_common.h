@@ -16,4 +16,7 @@ int ts_flight_ready(const SensorSnapshot *snapshot, const TargetSearchConfig *c,
 int ts_motion_ready(const SensorSnapshot *snapshot, const TargetSearchConfig *c,
                      uint64_t now);
 float ts_wrap_deg(float value);
+int ts_sector_valid(const TargetSearchSector *sector, uint64_t yaw_reference,
+                      uint64_t now_us);
+int ts_sector_contains(const TargetSearchSector *sector, float yaw_deg);
 #endif

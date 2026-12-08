@@ -59,6 +59,19 @@ static const TargetCandidate *select_candidate(TargetResearch *r, const SensorSn
  * budgets and current A/B/C purpose survive; local oscillation is not a full lap. */
 static void reset_reference(TargetResearch *r, const SensorSnapshot *s)
 {
+    const TargetSearchSector *g = &r->authorization.sector;
+    if (g->enabled && g->grant_id != r->report.coverage_grant_id) {
+        if (!r->coverage_sector.enabled || g->yaw_reference != r->coverage_sector.yaw_reference ||
+            g->center_deg != r->coverage_sector.center_deg) {
+            memset(r->report.coverage_bins, 0, sizeof(r->report.coverage_bins));
+            r->report.covered_deg = 0.0f;
+        }
+        r->coverage_sector = *g;
+        r->report.coverage_grant_id = g->grant_id;
+        r->sector_left_reached = r->sector_right_reached = 0;
+        float e = ts_wrap_deg(s->flight.yaw_deg - g->center_deg);
+        if (e <= g->left_deg + g->boundary_margin_deg) r->sector_left_reached = 1;
+    }
     r->yaw_initialized = 1;
     r->last_yaw_deg = s->flight.yaw_deg;
     r->unwrapped_deg = r->min_yaw_deg = r->max_yaw_deg = 0.0f;
@@ -204,7 +217,8 @@ static void validate_candidate(TargetResearch *r, const TargetMonitorReport *m, 
 static void range_exhausted(TargetResearch *r, uint64_t now)
 {
     r->report.expansion_requested = 1;
-    if (r->authorization.purpose == TS_PURPOSE_B) {
+    if (r->authorization.purpose == TS_PURPOSE_B ||
+        (r->authorization.sector.enabled && r->authorization.purpose == TS_PURPOSE_A)) {
         r->transition_deadline_us = ts_deadline(now, r->config.transition_wait_us,
                                                 r->authorization.deadline_us);
         r->state = TS_RESEARCH_WAIT_TRANSITION;
@@ -212,6 +226,32 @@ static void range_exhausted(TargetResearch *r, uint64_t now)
         r->report.expansion_requested = 1;
         r->state = TS_RESEARCH_EXHAUSTED;
     }
+}
+
+/* Consume source-image yaw once. One-degree bins represent sampled headings,
+ * not inferred coverage of unseen gaps or the camera's uncalibrated field of view. */
+static void record_sector_coverage(TargetResearch *r, const TargetMonitorReport *m)
+{
+    const TargetSearchSector *g = &r->authorization.sector;
+    if (!g->enabled || !m->new_result || !m->vision.capture_yaw_valid ||
+        m->vision.yaw_reference != g->yaw_reference ||
+        !isfinite(m->vision.capture_yaw_deg)) return;
+    float e = ts_wrap_deg(m->vision.capture_yaw_deg - g->center_deg);
+    if (e < g->left_deg || e > g->right_deg) return;
+    int bin = (int)floorf(e + 90.0f);
+    if (bin < 0 || bin >= (int)TARGET_SEARCH_SECTOR_BINS) return;
+    r->report.coverage_bins[bin] = 1;
+    unsigned count = 0;
+    int first = -1, last = -1;
+    for (unsigned i = 0; i < TARGET_SEARCH_SECTOR_BINS; ++i) {
+        if (!r->report.coverage_bins[i]) continue;
+        if (first < 0) first = (int)i;
+        last = (int)i;
+        ++count;
+    }
+    r->report.covered_deg = fminf((float)count, g->right_deg - g->left_deg);
+    r->report.covered_left_deg = (float)first - 90.0f;
+    r->report.covered_right_deg = (float)last - 90.0f;
 }
 
 /* Build a slew-limited yaw request on public XY/height hold. No motor command,
@@ -226,12 +266,42 @@ static void request_motion(TargetResearch *r, const SensorSnapshot *s, uint64_t 
         if (e <= -r->config.local_half_span_deg) r->local_direction = 1;
         desired = (float)r->local_direction * r->config.local_rate_rad_s;
     }
+    const TargetSearchSector *g = &r->authorization.sector;
+    float speed_cap = r->config.scan_rate_rad_s;
+    if (g->enabled) {
+        float e = ts_wrap_deg(s->flight.yaw_deg - g->center_deg);
+        if (r->state == TS_RESEARCH_LOCAL) {
+            float center = ts_wrap_deg(r->local_center_deg - g->center_deg);
+            center = fmaxf(g->left_deg, fminf(g->right_deg, center));
+            float left = fmaxf(g->left_deg, center - r->config.local_half_span_deg);
+            float right = fminf(g->right_deg, center + r->config.local_half_span_deg);
+            if (e >= right - g->boundary_margin_deg) r->local_direction = -1;
+            if (e <= left + g->boundary_margin_deg) r->local_direction = 1;
+            desired = (float)r->local_direction * r->config.local_rate_rad_s;
+        }
+        if (r->state == TS_RESEARCH_SCAN) {
+            desired = (r->sector_right_reached ? -1.0f : 1.0f) * r->config.scan_rate_rad_s;
+        }
+        float remaining = desired < 0.0f ? e - g->left_deg : g->right_deg - e;
+        remaining = fmaxf(0.0f, remaining - g->boundary_margin_deg);
+        speed_cap = sqrtf(2.0f * r->config.yaw_accel_rad_s2 * remaining * 0.01745329252f);
+        if (desired > speed_cap) desired = speed_cap;
+        if (desired < -speed_cap) desired = -speed_cap;
+    }
     if (elapsed > r->config.max_tick_us) elapsed = r->config.max_tick_us;
     float limit = r->config.yaw_accel_rad_s2 * (float)elapsed * 0.000001f;
     float change = desired - r->rate_rad_s;
     if (change > limit) change = limit;
     if (change < -limit) change = -limit;
     r->rate_rad_s += change;
+    if (g->enabled) {
+        float e = ts_wrap_deg(s->flight.yaw_deg - g->center_deg);
+        float remaining = r->rate_rad_s < 0.0f ? e - g->left_deg : g->right_deg - e;
+        speed_cap = sqrtf(2.0f * r->config.yaw_accel_rad_s2 *
+            fmaxf(0.0f, remaining - g->boundary_margin_deg) * 0.01745329252f);
+        r->rate_rad_s = fmaxf(-speed_cap, fminf(speed_cap, r->rate_rad_s));
+        r->report.motion.sector = *g;
+    }
     r->report.motion.valid = 1;
     r->report.motion.epoch = r->authorization.epoch;
     r->report.motion.request_id = r->authorization.request_id;
@@ -288,7 +358,9 @@ int target_research_step(TargetResearch *r, const SensorSnapshot *s,
         s->search.permit_version != a->permit_version || s->search.actual_request_id != a->request_id ||
         s->search.actual_lease_version != a->lease_version ||
         !ts_fresh(s->search.timestamp_us, now, r->config.context_age_us) ||
-        !ts_flight_ready(s, &r->config, now)) {
+        !ts_flight_ready(s, &r->config, now) ||
+        !ts_sector_valid(&a->sector, s->search.yaw_reference, now) ||
+        !ts_sector_contains(&a->sector, s->flight.yaw_deg)) {
         if (r->state != TS_RESEARCH_PAUSED) r->resume_state = r->state;
         r->state = TS_RESEARCH_PAUSED;
         r->rate_rad_s = 0.0f;
@@ -369,7 +441,8 @@ int target_research_step(TargetResearch *r, const SensorSnapshot *s,
     r->unwrapped_deg += step;
     if (r->unwrapped_deg < r->min_yaw_deg) r->min_yaw_deg = r->unwrapped_deg;
     if (r->unwrapped_deg > r->max_yaw_deg) r->max_yaw_deg = r->unwrapped_deg;
-    r->report.covered_deg = r->max_yaw_deg - r->min_yaw_deg;
+    if (a->sector.enabled) record_sector_coverage(r, m);
+    else r->report.covered_deg = r->max_yaw_deg - r->min_yaw_deg;
     if (r->report.proposal_id && co->handoff.proposal_id == r->report.proposal_id &&
         co->handoff.request_id == a->request_id && co->handoff.state > TS_HANDOFF_COMMITTED) {
         if (r->confirmed && now >= r->motion_deadline_us) {
@@ -394,9 +467,19 @@ int target_research_step(TargetResearch *r, const SensorSnapshot *s,
         r->transition_deadline_us = ts_deadline(now, r->config.transition_wait_us, a->deadline_us);
         r->state = TS_RESEARCH_WAIT_TRANSITION;
     }
+    int sector_done = 0;
+    if (a->sector.enabled && r->state == TS_RESEARCH_SCAN) {
+        float e = ts_wrap_deg(s->flight.yaw_deg - a->sector.center_deg);
+        if (e >= a->sector.right_deg - a->sector.boundary_margin_deg)
+            r->sector_right_reached = 1;
+        if (r->sector_right_reached && e <= a->sector.left_deg + a->sector.boundary_margin_deg)
+            r->sector_left_reached = 1;
+        sector_done = r->sector_right_reached && r->sector_left_reached;
+    }
     if ((r->state == TS_RESEARCH_LOCAL && (now >= r->local_deadline_us ||
-         r->report.covered_deg >= 2.0f * r->config.local_half_span_deg)) ||
-        (r->state == TS_RESEARCH_SCAN && (now >= r->scan_deadline_us || r->report.covered_deg >= 360.0f)))
+         (!a->sector.enabled && r->report.covered_deg >= 2.0f * r->config.local_half_span_deg))) ||
+        (r->state == TS_RESEARCH_SCAN && (now >= r->scan_deadline_us || sector_done ||
+         (!a->sector.enabled && r->report.covered_deg >= 360.0f))))
         range_exhausted(r, now);
     if (r->state == TS_RESEARCH_WAIT_TRANSITION) {
         r->report.conversion_requested = 1;
@@ -428,6 +511,7 @@ int target_research_step(TargetResearch *r, const SensorSnapshot *s,
                    fabsf(r->rate_rad_s) <= r->config.ready_yaw_rate_rad_s) {
             if (!r->report.proposal_id) {
                 r->report.proposal_id = ++r->proposal_sequence;
+                r->report.proposal_lease_version = a->lease_version;
                 r->report.proposal_deadline_us = ts_deadline(now, r->config.handoff_us,
                                                              r->motion_deadline_us);
             }

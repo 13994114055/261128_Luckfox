@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "target_search.h"
+#include "midterm_assessment_types.h"
 
 #define FLIGHT_GYRO_HISTORY_MAX 32u
 
@@ -73,6 +74,7 @@ typedef struct {
     TargetVisionResult vision;
     TargetMonitorReport target_observation;
     TargetSearchCoordination search_coordination;
+    MidtermPublicState assessment;
 } SensorSnapshot;
 
 typedef struct {

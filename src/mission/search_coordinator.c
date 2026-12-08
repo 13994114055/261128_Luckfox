@@ -127,6 +127,7 @@ static void create_request(SearchCoordinator *c, const TargetSearchContext *ctx,
     a->return_owner = ctx->return_owner;
     a->purpose = completed ? TS_PURPOSE_C : !ctx->original_id ? TS_PURPOSE_A :
         m->loss_latched && m->memory_valid ? TS_PURPOSE_B : TS_PURPOSE_C;
+    a->sector = ctx->sector;
     a->short_deadline_us = m->missing_first_us ?
         ts_deadline(m->missing_first_us, c->config.short_window_us, a->deadline_us) : now;
     c->admission_deadline_us = ts_deadline(now, c->config.admission_us, a->deadline_us);
@@ -146,7 +147,8 @@ static void handoff_step(SearchCoordinator *c, const SensorSnapshot *s,
                          r->candidate_deadline_us, r->motion_deadline_us};
     for (unsigned i = 0; i < sizeof(limits) / sizeof(limits[0]); ++i)
         if (limits[i] < validity) validity = limits[i];
-    if (r->proposal_id && r->request_id == a->request_id &&
+    if (r->proposal_id && r->proposal_lease_version == a->lease_version &&
+        r->request_id == a->request_id &&
         ts_epoch_equal(r->epoch, a->epoch) && h->state != TS_HANDOFF_PENDING) {
         TargetHandoffDecision old;
         if (search_coordinator_decision(c, a->request_id, r->proposal_id, &old) == 1) {
@@ -167,7 +169,8 @@ static void handoff_step(SearchCoordinator *c, const SensorSnapshot *s,
     /* Subsequent messages may tighten validity, never extend a registered offer. */
     if (belongs && validity < h->deadline_us) h->deadline_us = validity;
     const TargetCandidate *v = ts_find(m, h->candidate_id, c->config.min_confidence);
-    if (!v || (belongs && r->withdraw_proposal) ||
+    if (!v || (belongs && (r->withdraw_proposal ||
+        r->proposal_lease_version != a->lease_version)) ||
         (a->purpose == TS_PURPOSE_B && h->candidate_id != a->original_id) ||
         (h->candidate_id == s->search.original_id && m->vision.original_relation != TS_MATCH_ORIGINAL) ||
         !a->valid || s->search.owner != TS_OWNER_SEARCH ||
@@ -202,6 +205,16 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
     if (!c || !c->initialized || !s || !m || !r || !out || !now) return -1;
     const TargetSearchContext *ctx = &s->search;
     c->output.request_release = c->output.establish_hold = 0;
+    /* Mode deadlines can tighten, but never extend, an already issued offer. */
+    if (ctx->outer_deadline_us) {
+        TargetSearchAuthorization *issued = &c->output.authorization;
+        if (c->global_deadline_us && ctx->outer_deadline_us < c->global_deadline_us)
+            c->global_deadline_us = ctx->outer_deadline_us;
+        if (issued->request_id && ctx->outer_deadline_us < issued->deadline_us)
+            issued->deadline_us = ctx->outer_deadline_us;
+        if (issued->request_id && ctx->outer_deadline_us < issued->global_deadline_us)
+            issued->global_deadline_us = ctx->outer_deadline_us;
+    }
     if (expire_active_request(c, now, ctx->owner)) goto done;
     if (ctx->epoch.flight > c->flight_id) {
         if (!ctx->airborne || !ctx->takeoff_us || ctx->takeoff_us > now ||
@@ -231,6 +244,9 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
         c->takeoff_us = ctx->takeoff_us;
         c->global_deadline_us = ts_deadline(c->takeoff_us, c->config.flight_budget_us, UINT64_MAX);
     }
+    if (ctx->outer_deadline_us && c->global_deadline_us &&
+        ctx->outer_deadline_us < c->global_deadline_us)
+        c->global_deadline_us = ctx->outer_deadline_us;
     if (c->takeoff_us && ctx->takeoff_us != c->takeoff_us) c->clock_fault = 1;
     if (!ts_epoch_equal(c->epoch, ctx->epoch)) {
         if (active(c)) finish(c, TS_REQUEST_CANCELLED, ctx->owner);
@@ -248,10 +264,14 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
         if (active(c)) suspend(c, ctx, now);
         goto done;
     }
+    if (ctx->session_managed && !ctx->session_enabled) {
+        if (active(c)) finish(c, TS_REQUEST_CANCELLED, ctx->owner);
+        goto done;
+    }
     int execution_done = execution_update(c, ctx);
     int execution_wait = ctx->execution_id && c->finished_execution_id != ctx->execution_id;
     if (execution_done && active(c)) finish(c, TS_REQUEST_CANCELLED, ctx->owner);
-    if (!ctx->airborne || !ctx->departure_complete || !ctx->epoch.flight ||
+    if (!ctx->airborne || (!ctx->departure_optional && !ctx->departure_complete) || !ctx->epoch.flight ||
         !c->global_deadline_us) {
         if (active(c)) finish(c, TS_REQUEST_CANCELLED, ctx->owner);
         goto done;
@@ -275,7 +295,9 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
     if (now >= a->deadline_us) { finish(c, TS_REQUEST_EXHAUSTED, ctx->owner); goto done; }
     if (ctx->owner == TS_OWNER_SAFETY || ctx->phase == TS_PHASE_RECOVERY ||
         !ctx->healthy || !ctx->search_allowed || !m->vision_available ||
-        !ts_flight_ready(s, &c->config, now)) {
+        !ts_flight_ready(s, &c->config, now) ||
+        !ts_sector_valid(&ctx->sector, ctx->yaw_reference, now) ||
+        !ts_sector_contains(&ctx->sector, s->flight.yaw_deg)) {
         suspend(c, ctx, now);
         if (now >= c->pause_deadline_us) finish(c, TS_REQUEST_EXHAUSTED, ctx->owner);
         goto done;
@@ -287,6 +309,26 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
     if (a->valid && ctx->permit_version > a->permit_version) {
         decide(c, TS_HANDOFF_WITHDRAWN, ctx->owner);
         a->valid = 0;
+    }
+    /* A changed grant needs a new public permit. Never silently replace bounds
+     * or center under a lease which may already have produced a handoff. */
+    if (a->sector.enabled != ctx->sector.enabled) {
+        finish(c, TS_REQUEST_DENIED, ctx->owner); goto done;
+    }
+    if (a->sector.enabled && (ctx->sector.grant_id != a->sector.grant_id ||
+        ctx->sector.center_deg != a->sector.center_deg ||
+        ctx->sector.left_deg != a->sector.left_deg ||
+        ctx->sector.right_deg != a->sector.right_deg ||
+        ctx->sector.yaw_reference != a->sector.yaw_reference ||
+        ctx->sector.purpose_c != a->sector.purpose_c ||
+        ctx->sector.deadline_us != a->sector.deadline_us ||
+        ctx->sector.boundary_margin_deg != a->sector.boundary_margin_deg)) {
+        if (ctx->permit_version <= a->permit_version) {
+            suspend(c, ctx, now); goto done;
+        }
+        if (ctx->sector.grant_id <= a->sector.grant_id) {
+            finish(c, TS_REQUEST_DENIED, ctx->owner); goto done;
+        }
     }
     if (c->output.state == TS_REQUEST_PAUSED &&
         (ctx->permit_version <= c->blocked_permit || now >= c->pause_deadline_us)) {
@@ -312,7 +354,15 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
         if (ctx->reselect_policy == TS_POLICY_DENY) {
             finish(c, TS_REQUEST_DENIED, ctx->owner); goto done;
         }
-        if (ctx->reselect_policy == TS_POLICY_ALLOW) {
+        if (ctx->reselect_policy == TS_POLICY_ALLOW &&
+            (!ctx->sector.enabled || ctx->sector.purpose_c)) {
+            if (a->sector.enabled && a->purpose == TS_PURPOSE_A &&
+                ctx->sector.center_deg == a->sector.center_deg &&
+                ctx->sector.yaw_reference == a->sector.yaw_reference &&
+                ctx->sector.left_deg >= a->sector.left_deg &&
+                ctx->sector.right_deg <= a->sector.right_deg) {
+                finish(c, TS_REQUEST_EXHAUSTED, ctx->owner); goto done;
+            }
             decide(c, TS_HANDOFF_WITHDRAWN, ctx->owner);
             a->purpose = TS_PURPOSE_C;
             a->transition_id = ++c->transition_sequence;
@@ -336,6 +386,9 @@ int search_coordinator_step(SearchCoordinator *c, const SensorSnapshot *s,
         if (!ctx->permit_version || ctx->permit_version <= c->blocked_permit) goto done;
         a->lease_version = ++c->lease_sequence;
         a->permit_version = ctx->permit_version;
+        a->sector = ctx->sector;
+        if (a->sector.enabled && a->sector.deadline_us < a->deadline_us)
+            a->deadline_us = a->sector.deadline_us;
         a->valid = 1;
         c->output.state = TS_REQUEST_ACTIVE;
         c->admission_deadline_us = ts_deadline(now, c->config.admission_us, a->deadline_us);

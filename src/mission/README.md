@@ -15,6 +15,10 @@
 
 当前只输出公共定点/偏航请求，没有真实 YOLO、身份关联、完整安全恢复或实机控制合成。实际任务选择与控制权应用由公共层负责。策略来源见 [`target_search_strategy.md`](../../docs/target_search_strategy.md)，接入、计时口径与验证边界见 [`target_search_implementation.md`](../../docs/target_search_implementation.md)。
 
+## 单机考核（zzp）
+
+考核模式提供`midterm_assessment.c/.h`，复用目标监测、搜索及交接状态机，并向公共层请求起飞、准备位置、扇区对准、返航和降落。单机60秒考核期限在搜索仲裁前检查；正常返航先到起点上方R，稳定后申请降落。当前是主机流程实现，真实视觉及公共执行接入仍待完成，见[`midterm_assessment_implementation.md`](../../docs/midterm_assessment_implementation.md)。
+
 ## 门框任务规划
 
 `doorframe_profile` 是一个纯数学模块，用于生成从静止开始、先匀加速再匀速穿门的参考速度。它不读取传感器，也不向飞控发送指令。

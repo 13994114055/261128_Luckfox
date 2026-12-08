@@ -65,6 +65,7 @@ make -C tests
 ./tests/target_monitor_test
 ./tests/target_research_test
 ./tests/target_search_runtime_test
+./tests/midterm_assessment_test
 ./tests/flight_state_snapshot_test
 ./tests/sensor_manager_test
 make -C tests clean
@@ -81,6 +82,7 @@ make -C tests clean
 - 当前目标与规划单一入口：[`docs/doorframe_mission_plan.md`](docs/doorframe_mission_plan.md)。
 - 系统架构与公共安全层：[`docs/system_architecture.md`](docs/system_architecture.md)。
 - 目标搜索策略与接入：[`docs/target_search_strategy.md`](docs/target_search_strategy.md)、[`docs/target_search_implementation.md`](docs/target_search_implementation.md)。
+- 单机考核方案与接入：[`docs/midterm_assessment.md`](docs/midterm_assessment.md)、[`docs/midterm_assessment_implementation.md`](docs/midterm_assessment_implementation.md)。当前提供主机流程与扇区搜索，真实视觉和公共动作执行仍待接入。
 - 当前开发约定：[`docs/development.md`](docs/development.md)。
 
 完整 SDK、交叉工具链、板端库、图像、日志和构建产物都不提交到本仓库。应用部署必须先主机编译，再上传临时目录并做板端只读自检。

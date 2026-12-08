@@ -29,6 +29,8 @@ typedef struct {
     float local_center_deg;
     int local_direction;
     uint8_t initialized, yaw_initialized, confirmed, association_uncertain;
+    uint8_t sector_left_reached, sector_right_reached;
+    TargetSearchSector coverage_sector;
 } TargetResearch;
 
 /* Initialize explicit parameters and optional selection policy, without devices. */

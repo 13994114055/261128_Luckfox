@@ -92,3 +92,24 @@ float ts_wrap_deg(float v)
     if (v < 0.0f) v += 360.0f;
     return v - 180.0f;
 }
+
+/* Reject malformed or expired optional grants before search or handoff. A full
+ * lap remains available only to callers which do not enable sector mode. */
+int ts_sector_valid(const TargetSearchSector *g, uint64_t reference, uint64_t now)
+{
+    return !g->enabled || (g->valid && g->grant_id && g->yaw_reference == reference &&
+        now < g->deadline_us && isfinite(g->center_deg) && isfinite(g->left_deg) &&
+        isfinite(g->right_deg) && g->left_deg < g->right_deg &&
+        g->left_deg >= -90.0f && g->right_deg <= 90.0f &&
+        isfinite(g->boundary_margin_deg) && g->boundary_margin_deg > 0.0f &&
+        2.0f * g->boundary_margin_deg < g->right_deg - g->left_deg);
+}
+
+/* Actual feedback outside an authorized sector needs public intervention, not
+ * another ordinary scan request which would start beyond the granted bounds. */
+int ts_sector_contains(const TargetSearchSector *g, float yaw)
+{
+    if (!g->enabled) return 1;
+    float e = ts_wrap_deg(yaw - g->center_deg);
+    return isfinite(e) && e >= g->left_deg && e <= g->right_deg;
+}
