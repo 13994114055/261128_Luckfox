@@ -48,7 +48,8 @@ void impact_recovery_step(ImpactRecovery *recovery,
             .max_abs_rate_dps = config->recover_rate_dps,
         };
         uint8_t stable = 0;
-        (void)attitude_health_is_stable(&attitude, &policy, &stable);
+        (void)attitude_health_is_stable(&attitude, &policy,
+                                        policy.max_abs_rate_dps, &stable);
         if (stable)
             recovery->stable_cycles++;
         else

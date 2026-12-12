@@ -29,7 +29,7 @@ typedef struct {
     msp_parser_t parser;
     msp_stats_t  stats;
 
-    int          timeout_ms;   /* 单次等待回复的超时 */
+    int          timeout_ms;   /* 每次发送完成后的接收预算；无关数据不续期，不含发送/清缓冲 */
     int          retries;      /* 失败重试次数（0=不重试） */
     int          flush_before; /* 每次请求前是否清缓冲 */
 } msp_client_t;
@@ -56,7 +56,8 @@ int msp_client_request_v2(msp_client_t *c, uint16_t cmd,
                           const uint8_t *payload, uint16_t len,
                           msp2_frame_t *resp);
 
-/* 便捷：发送 16 通道 RC 值（AETR 顺序由调用者负责） */
+/* Send positional channel values verbatim; caller must verify FC RX mapping.
+ * For current AETR1234: roll, pitch, throttle, yaw, AUX1... */
 int msp_client_send_rc(msp_client_t *c, const uint16_t *chans, int nchan);
 
 /* 清空统计 */

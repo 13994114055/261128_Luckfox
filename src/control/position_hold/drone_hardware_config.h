@@ -10,7 +10,7 @@
 /* RAW image is upright with the FC/body level (confirmed in Viewer at 0 deg).
  * Preserve rectified right+/up+ uv; display rotation is independent. */
 #define CAMERA_SENSOR_ROLL_DEG 0
-#define HARDWARE_MASS_KG 0.110f
+#define HARDWARE_MASS_KG 0.135f /* 2026-12-10 user-measured 135g with Luckfox; was 0.110 */
 #define CAMERA_OFFSET_X_M 0.025f
 #define CAMERA_OFFSET_Z_M 0.020f
 #define CAMERA_TARGET_WIDTH_M 0.135f

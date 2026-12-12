@@ -59,6 +59,19 @@ int main(void)
     assert(attitude_output.request_attitude_recovery == 1);
     assert(attitude_output.cancel_forward == 1);
 
+    output.control_valid = 1;
+    output.control.valid = 1;
+    output.control.roll_rate_rad_s = 0.25f;
+    output.control.pitch_rate_rad_s = -0.10f;
+    output.control.yaw_rate_rad_s = 0.0f;
+    output.control.timestamp_us = 1234;
+    recovery_output_apply(&output, &attitude_output);
+    assert(attitude_output.control_valid == 1);
+    assert(attitude_output.control.valid == 1);
+    assert(attitude_output.control.roll_rate_rad_s == 0.25f);
+    assert(attitude_output.control.pitch_rate_rad_s == -0.10f);
+    assert(attitude_output.control.timestamp_us == 1234);
+
     input.attitude_stable = 1;
     input.flow_available = 0;
     input.position_hold_available = 0;

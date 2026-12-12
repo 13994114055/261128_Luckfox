@@ -24,6 +24,8 @@ void recovery_manager_step(RecoveryManager *manager,
     } else if (input->safety.request_landing ||
                input->safety.level == SAFETY_LEVEL_EMERGENCY) {
         manager->state = RECOVERY_STATE_LANDING;
+    } else if (input->safety.request_position_hold) {
+        manager->state = RECOVERY_STATE_POSITION_HOLD;
     } else if (input->safety.level == SAFETY_LEVEL_TASK_WAIT) {
         manager->state = RECOVERY_STATE_SENSOR_REACQUIRE;
     } else if (input->safety.level == SAFETY_LEVEL_NORMAL &&
@@ -46,6 +48,7 @@ void recovery_manager_step(RecoveryManager *manager,
     }
 
     output->state = manager->state;
+    output->impact_source = input->safety.impact_source;
     output->pause_task = manager->state != RECOVERY_STATE_IDLE;
     /* A NORMAL decision may still carry a background reacquire request
      * during a committed crossing. It must not turn into TASK_WAIT. */
@@ -80,7 +83,13 @@ void recovery_output_apply(const RecoveryOutput *recovery,
     if (recovery->request_landing)
         task_output->request_landing = 1;
 
-    if (recovery->pause_task || recovery->cancel_forward) {
+    if (recovery->control_valid && recovery->control.valid) {
+        task_output->control = recovery->control;
+        task_output->control_valid = 1;
+    }
+
+    if ((recovery->pause_task || recovery->cancel_forward) &&
+        !(recovery->control_valid && recovery->control.valid)) {
         task_output->control_valid = 0;
         task_output->control.valid = 0;
     }

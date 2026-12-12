@@ -83,7 +83,10 @@ int msp_parser_feed(msp_parser_t *p, uint8_t b, msp_frame_t *out)
 
     case ST_CSUM:
         p->state = ST_IDLE;
-        if (b != p->sum) return 0;          /* 校验失败：丢帧 */
+        if (b != p->sum) {
+            ++p->checksum_errors;
+            return 0;                       /* 校验失败：丢帧 */
+        }
         if (out) {
             out->dir = p->dir;
             out->cmd = p->cmd;

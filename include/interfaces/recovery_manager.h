@@ -32,6 +32,11 @@ typedef struct {
     uint8_t level_attitude;
     uint8_t request_position_hold;
     uint8_t request_landing;
+    ImpactSource impact_source;
+    /* A recovery controller may provide the actual control intent for this
+     * cycle. The state/request flags alone never imply hardware recovery. */
+    uint8_t control_valid;
+    ControlIntent control;
 } RecoveryOutput;
 
 typedef struct {

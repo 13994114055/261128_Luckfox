@@ -24,6 +24,11 @@ static int32_t read_i32(const uint8_t *p)
     return (int32_t)value;
 }
 
+static int16_t read_i16(const uint8_t *p)
+{
+    return (int16_t)((uint16_t)p[0] | (uint16_t)p[1] << 8);
+}
+
 static uint8_t crc8_dvb_s2(uint8_t crc, uint8_t byte)
 {
     crc ^= byte;
@@ -36,6 +41,49 @@ static void parser_reset(Mtf02 *sensor)
 {
     sensor->frame_length = 0;
     sensor->expected_length = 0;
+}
+
+static int decode_micolink(Mtf02 *sensor, uint64_t now_us)
+{
+    const uint8_t *p = sensor->frame + 6;
+    uint8_t sum = 0;
+    for (unsigned i = 0; i + 1 < sensor->expected_length; ++i)
+        sum = (uint8_t)(sum + sensor->frame[i]);
+    if (sensor->frame[5] != 20 || sensor->expected_length != 27 ||
+        sum != sensor->frame[sensor->expected_length - 1]) {
+        ++sensor->checksum_errors;
+        return 0;
+    }
+    if (sensor->frame[3] != MTF02_MICOLINK_RANGE_MSG) {
+        ++sensor->ignored_frames;
+        return 0;
+    }
+    const uint32_t distance = (uint32_t)p[4] | (uint32_t)p[5] << 8 |
+                              (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    const uint64_t now_ms = now_us / 1000ULL;
+    if (sensor->last_flow_received_us && now_us >= sensor->last_flow_received_us + 1000ULL) {
+        sensor->sample.flow_delta_us = now_us - sensor->last_flow_received_us;
+        sensor->sample.flow_delta_ms = (sensor->sample.flow_delta_us + 500ULL) / 1000ULL;
+    } else {
+        sensor->sample.flow_delta_us = 0;
+        sensor->sample.flow_delta_ms = 0;
+    }
+    sensor->sample.distance_mm = distance > INT32_MAX ? INT32_MAX : (int32_t)distance;
+    sensor->sample.range_quality = p[8];
+    sensor->sample.tof_status = p[10];
+    sensor->sample.flow_x = read_i16(p + 12);
+    sensor->sample.flow_y = read_i16(p + 14);
+    sensor->sample.flow_quality = p[16];
+    sensor->sample.flow_status = p[17];
+    sensor->sample.micolink = 1;
+    sensor->last_range_received_ms = now_ms;
+    sensor->last_range_received_us = now_us;
+    sensor->last_flow_received_ms = now_ms;
+    sensor->last_flow_received_us = now_us;
+    ++sensor->micolink_frames;
+    ++sensor->range_frames;
+    ++sensor->flow_frames;
+    return 1;
 }
 
 static int decode_frame(Mtf02 *sensor, uint64_t now_us)
@@ -69,6 +117,7 @@ static int decode_frame(Mtf02 *sensor, uint64_t now_us)
             ++sensor->malformed_frames;
             return 0;
         }
+        sensor->sample.tof_status = 0;
         sensor->sample.range_quality = payload[0];
         sensor->sample.distance_mm = read_i32(payload + 1);
         sensor->last_range_received_ms = now_ms;
@@ -91,6 +140,9 @@ static int decode_frame(Mtf02 *sensor, uint64_t now_us)
         sensor->sample.flow_quality = payload[0];
         sensor->sample.flow_x = read_i32(payload + 1);
         sensor->sample.flow_y = read_i32(payload + 5);
+        sensor->sample.micolink = 0;
+        sensor->sample.tof_status = 0;
+        sensor->sample.flow_status = 0;
         sensor->last_flow_received_ms = now_ms;
         sensor->last_flow_received_us = now_us;
         ++sensor->flow_frames;
@@ -152,7 +204,7 @@ int mtf02_feed_us(Mtf02 *sensor, uint8_t byte, uint64_t now_us)
     sensor->last_byte_ms = now_ms;
 
     if (!sensor->frame_length) {
-        if (byte == '$') {
+        if (byte == '$' || byte == 0xEF) {
             sensor->frame[0] = byte;
             sensor->frame_length = 1;
         }
@@ -162,13 +214,29 @@ int mtf02_feed_us(Mtf02 *sensor, uint8_t byte, uint64_t now_us)
     if (sensor->frame_length >= sizeof(sensor->frame)) {
         ++sensor->malformed_frames;
         parser_reset(sensor);
-        if (byte == '$') {
+        if (byte == '$' || byte == 0xEF) {
             sensor->frame[0] = byte;
             sensor->frame_length = 1;
         }
         return 0;
     }
     sensor->frame[sensor->frame_length++] = byte;
+
+    if (sensor->frame[0] == 0xEF) {
+        if (sensor->frame_length == 6) {
+            if (sensor->frame[5] != 20) {
+                ++sensor->malformed_frames;
+                parser_reset(sensor);
+                return 0;
+            }
+            sensor->expected_length = 27;
+        }
+        if (sensor->expected_length && sensor->frame_length == sensor->expected_length)
+            accepted = decode_micolink(sensor, now_us);
+        if (sensor->expected_length && sensor->frame_length >= sensor->expected_length)
+            parser_reset(sensor);
+        return accepted;
+    }
 
     if (sensor->frame_length == 2 && byte != 'X') {
         ++sensor->malformed_frames;
@@ -259,6 +327,20 @@ int mtf02_read(const Mtf02 *sensor, uint64_t now_ms,
      * INAV opflow_scale is counts/degree; the module provides no timestamp.
      * Use microsecond reception intervals when available to eliminate 1 ms
      * integer truncation noise (~5% at 49 Hz), rejecting first/batched samples. */
+    if (sample->micolink) {
+        if (sample->range_quality == 0 ||
+            sample->distance_mm < MTF02_MICOLINK_MIN_DISTANCE_MM ||
+            sample->flow_quality == 0 || !sample->flow_delta_ms ||
+            sample->flow_delta_ms > max_age_ms)
+            return -1;
+        /* Micolink reports cm/s at 1 m. Represent that as the equivalent
+         * angular rate; the position-hold core multiplies by range in metres
+         * to recover m/s (raw * 0.01 * height_m). */
+        sample->flow_rate_x_rad_s = (float)sample->flow_x * 0.01f;
+        sample->flow_rate_y_rad_s = (float)sample->flow_y * 0.01f;
+        sample->valid = 1;
+        return 0;
+    }
     if (!(sensor->flow_scale > 0.01f && sensor->flow_scale <= 10000.0f)) return -1;
     float dt_s = sample->flow_delta_us >= 1000ULL ?
                  (float)sample->flow_delta_us * 1e-6f :

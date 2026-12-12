@@ -57,6 +57,7 @@ typedef struct {
     uint8_t cmd;
     uint8_t sum;
     uint8_t idx;
+    uint32_t checksum_errors;
     uint8_t data[MSP_MAX_PAYLOAD];
 } msp_parser_t;
 

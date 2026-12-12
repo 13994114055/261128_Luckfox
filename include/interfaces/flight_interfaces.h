@@ -6,6 +6,15 @@
 
 #define FLIGHT_GYRO_HISTORY_MAX 32u
 
+/* An impact shares the same safety/recovery pipeline regardless of source,
+ * but the source is retained so policy can distinguish an expected doorframe
+ * contact from an unknown external hit. */
+typedef enum {
+    IMPACT_SOURCE_NONE = 0,
+    IMPACT_SOURCE_DOORFRAME,
+    IMPACT_SOURCE_UNKNOWN_EXTERNAL,
+} ImpactSource;
+
 typedef struct {
     uint64_t timestamp_us;
     float gyro_rad_s[3];
@@ -34,9 +43,18 @@ typedef struct {
     float flow_rate_x_rad_s;
     float flow_rate_y_rad_s;
     uint64_t flow_delta_us;
+    /* Sensor-to-surface slant distance consumed by Z and flow scaling.
+     * With explicit Micolink calibration this includes its range offset;
+     * never the vehicle's height above its takeoff pose. Check validity. */
     int32_t distance_mm;
+    int32_t raw_distance_mm; /* Unmodified protocol value, when provided. */
+    uint8_t range_offset_applied;
     uint8_t flow_quality;
     uint8_t range_quality;
+    /* Raw Micolink 0x51 fields; statuses are meaningful only for Micolink. */
+    uint8_t micolink;
+    uint8_t tof_status;
+    uint8_t flow_status;
     uint8_t flow_valid;
     uint8_t range_valid;
 } OpticalFlowSample;
@@ -61,6 +79,11 @@ typedef struct {
     uint32_t gyro_fc_time_us;
     uint8_t attitude_valid;
     uint8_t gyro_valid;
+    /* Actual FC armed state, independent of RC AUX/host ARM command.
+     * Timestamp is host reception, not the FC's physical transition time. */
+    uint64_t arm_status_timestamp_us;
+    uint8_t arm_status_valid;
+    uint8_t armed;
 } FlightState;
 
 /* One time-aligned read of the sensors needed by navigation/control modules.
@@ -70,6 +93,10 @@ typedef struct {
     CameraFrame camera;
     OpticalFlowSample flow;
     FlightState flight;
+    /* Optional CLOCK_MONOTONIC completion after blocking sensor polls. Allows
+     * checking receive stamps later than timestamp_us (call entry). Zero for
+     * nonblocking/injected providers: consumers use their call-entry time. */
+    uint64_t completed_timestamp_us;
 } SensorSnapshot;
 
 typedef struct {
@@ -81,10 +108,18 @@ typedef struct {
     uint8_t valid;
 } HorizontalEstimate;
 
+typedef enum {
+    CONTROL_ROLL_PITCH_RATE = 0, /* Legacy body-rate command. */
+    CONTROL_ROLL_PITCH_ANGLE = 1, /* Absolute aircraft Euler tilt target. */
+} ControlRollPitchMode;
+
 typedef struct {
     uint64_t timestamp_us;
-    /* The rate fields are canonical. The angle-like fields below are
-     * transitional aliases retained while older adapters are migrated. */
+    /* Explicit semantics: never reinterpret a rate as a tilt angle. */
+    ControlRollPitchMode roll_pitch_mode;
+    float roll_target_rad;
+    float pitch_target_rad;
+    /* Legacy aliases retain rate semantics; ANGLE producers leave them zero. */
     float roll;
     float pitch;
     float yaw;
@@ -96,7 +131,7 @@ typedef struct {
     uint16_t throttle_us;
     uint8_t throttle_us_valid;
     /* Optional autonomous arm command.  The MSP output layer maps this to
-     * AUX3 (channel 7) only when its configuration enables that channel. */
+     * AUX1 (channel 5) only when its configuration enables that channel. */
     uint8_t arm;
     uint8_t arm_valid;
     uint8_t valid;

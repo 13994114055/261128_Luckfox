@@ -1,0 +1,70 @@
+# Template, NOT a flight-ready profile. REQUIRED values deliberately refuse
+# startup BEFORE any serial device is opened. Do not copy unit-test tuning.
+# Fixed by program: takeoff+0.400m, forward1m, hover1700, launch+70,
+# descent confirmed-hover-70, range(60,22), takeoff clearance10mm.
+
+# Existing flow conversion setting, not an independently calibrated scale.
+flow_scale = 4
+period_us = REQUIRED
+request_timeout_ms = REQUIRED
+flow_quality_min = REQUIRED
+range_quality_min = REQUIRED
+gyro_deg_s_per_count = REQUIRED
+gyro_axis_x = REQUIRED
+gyro_axis_y = REQUIRED
+gyro_axis_z = REQUIRED
+gyro_max_request_us = REQUIRED
+gyro_max_gap_us = REQUIRED
+
+# Historical 2026-12-08 FC readback: ANGLE60deg, ACTUAL center70/max670,
+# clip1998, expo/deadband0. Must match active FC; static inverse mapping only.
+angle_limit_roll_rad = 1.0471975512
+angle_limit_pitch_rad = 1.0471975512
+actual_center_roll_dps = 70
+actual_center_pitch_dps = 70
+actual_max_roll_dps = 670
+actual_max_pitch_dps = 670
+actual_clip_roll_dps = 1998
+actual_clip_pitch_dps = 1998
+yaw_rate_limit_rad_s = REQUIRED
+# Local force-to-RC slope parameter, NOT actual mass or measured motor thrust.
+thrust_max_n = REQUIRED
+arm_hold_us = REQUIRED
+source_max_age_us = REQUIRED
+stable_angle_deg = REQUIRED
+stable_rate_dps = REQUIRED
+
+# Application trajectory and acceptance tuning, not controller code.
+height_tolerance_m = REQUIRED
+vertical_speed_tolerance_m_s = REQUIRED
+position_tolerance_m = REQUIRED
+horizontal_speed_tolerance_m_s = REQUIRED
+stable_confirm_us = REQUIRED
+hover_duration_us = REQUIRED
+calibrated_hover_rc = REQUIRED
+takeoff_timeout_us = REQUIRED
+blind_takeoff_timeout_us = REQUIRED
+max_observation_gap_us = REQUIRED
+forward_target_speed_m_s = REQUIRED
+forward_max_tracking_error_m = REQUIRED
+forward_timeout_us = REQUIRED
+spin_rate_dps = REQUIRED
+spin_heading_tolerance_deg = REQUIRED
+spin_timeout_us = REQUIRED
+flow_offset_forward_m = REQUIRED
+flow_offset_left_m = REQUIRED
+
+# User-accepted landing heuristic. No acceleration-to-height fusion.
+landing_descent_confirm_us = REQUIRED
+landing_stable_confirm_us = REQUIRED
+landing_max_sample_gap_us = REQUIRED
+landing_retry_timeout_us = REQUIRED
+landing_minimum_descent_m = REQUIRED
+landing_near_clearance_m = REQUIRED
+landing_range_increase_tolerance_m = REQUIRED
+landing_max_angle_deg = REQUIRED
+landing_angle_change_deg = REQUIRED
+landing_max_rate_rad_s = REQUIRED
+accel_one_g_lsb = REQUIRED
+landing_accel_norm_tolerance_lsb = REQUIRED
+landing_accel_change_lsb = REQUIRED

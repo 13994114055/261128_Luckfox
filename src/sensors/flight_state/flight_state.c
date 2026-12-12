@@ -7,7 +7,7 @@
 static uint64_t now_us(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
 }
 
@@ -19,30 +19,32 @@ int flight_state_read(msp_client_t *client, FlightState *state)
     msp_tele_init(&telemetry);
     if (msp_tele_read_attitude(client, &telemetry) != 0) return -1;
     state->timestamp_us = now_us();
+    if (!state->timestamp_us) return -1;
+    state->attitude_timestamp_us = state->timestamp_us;
     state->roll_deg = telemetry.att_roll * 0.1f;
     state->pitch_deg = telemetry.att_pitch * 0.1f;
-    state->yaw_deg = telemetry.att_yaw * 0.1f;
+    state->yaw_deg = telemetry.att_yaw;
     state->attitude_valid = 1;
-    (void)flight_state_read_accel(client, state, state->timestamp_us);
+    (void)flight_state_read_accel(client, state);
     return 0;
 }
 
-int flight_state_read_accel(msp_client_t *client, FlightState *state,
-                            uint64_t timestamp_us)
+int flight_state_read_accel(msp_client_t *client, FlightState *state)
 {
     msp_tele_t telemetry;
-    if (!client || !state) return -1;
+    if (!state) return -1;
+    state->accel_valid = 0;
+    state->accel_timestamp_us = 0;
+    if (!client) return -1;
 
     msp_tele_init(&telemetry);
-    if (msp_tele_read_raw_imu(client, &telemetry) != 0) {
-        state->accel_timestamp_us = timestamp_us;
-        state->accel_valid = 0;
-        return -1;
-    }
+    if (msp_tele_read_raw_imu(client, &telemetry) != 0) return -1;
+    const uint64_t received_us = now_us();
+    if (!received_us) return -1;
 
     memcpy(state->accel_raw_lsb, telemetry.accel_raw_lsb,
            sizeof(state->accel_raw_lsb));
-    state->accel_timestamp_us = timestamp_us;
+    state->accel_timestamp_us = received_us;
     state->accel_valid = 1;
     return 0;
 }

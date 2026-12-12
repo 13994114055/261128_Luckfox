@@ -13,11 +13,19 @@ typedef struct {
     float prev_candidate_range_m, uncertain_range_m, correction_dt_s;
     unsigned candidate_count, uncertain_count, terrain_changes, rejected_ranges;
     int in_jump, fresh_correction;
+    /* Application landing/retry over the same stationary destination plane.
+     * Reacquire altitude from range+retained ground, NEVER move takeoff zero. */
+    int ground_locked;
     VerticalMode mode;
     const char *reason;
 } VerticalEstimator;
 
 int vertical_accel_ready(const MspClient *m, uint64_t now);
+/* Range-only entry. Same estimator and terrain logic, no synthetic gyro/IMU
+ * validity needed. Compatibility wrapper below retains its original API. */
+int vertical_estimator_update_range(VerticalEstimator *e, uint64_t now,
+                                    float range_height_m, uint64_t range_ms,
+                                    int range_valid);
 /* Vibration-immune ToF kinematic vertical estimator with separate ground offset.
  * MEMS vertical acceleration is intentionally excluded from state propagation
  * because high-RPM prop vibration rectifies RAW_IMU (-3 to -9 m/s^2 in flight).

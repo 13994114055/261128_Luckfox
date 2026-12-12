@@ -37,11 +37,27 @@ typedef struct {
     uint8_t airborne;
     uint8_t committed_segment;
     uint8_t impact_detected;
+    ImpactSource impact_source;
     uint8_t flow_available;
     uint8_t attitude_stable;
     const AttitudeHealthInput *attitude;
     const AttitudeHealthPolicy *attitude_policy;
     uint8_t position_hold_available;
+    /* Ordinary airborne task failure/explicit application request. This is
+     * a landing intent, never an instruction to disarm. */
+    uint8_t request_landing;
+    /* Explicit, validated no-control preflight entry wait. Expected missing
+     * flow must not start a sticky IN-FLIGHT reacquisition state. Health and
+     * impact/attitude/landing precedence remain unchanged. */
+    uint8_t waiting_for_position_entry;
+    /* Application-validated bounded launch entry wait; suppresses expected
+     * missing flow only, never impact/posture/landing or prior recovery. */
+    uint8_t takeoff_entry_window;
+    uint8_t landing_retry_window;
+    /* Task-declared intentional yaw maneuver rate (dps, >=0). Widens ONLY
+     * the yaw-axis attitude-stability rate limit to this value; roll/pitch
+     * and angles keep policy limits. Zero means no commanded maneuver. */
+    float yaw_rate_expected_dps;
 } SafetySupervisorInput;
 
 typedef struct {
@@ -61,6 +77,7 @@ typedef struct {
     uint8_t request_attitude_recovery;
     uint8_t request_position_hold;
     uint8_t request_landing;
+    ImpactSource impact_source;
 } SafetyDecision;
 
 /* Initialize every decision field to a known NORMAL/empty value. */

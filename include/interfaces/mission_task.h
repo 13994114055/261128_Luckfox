@@ -22,6 +22,10 @@ typedef enum {
     MISSION_FALLBACK_LAND,
 } MissionFallbackAction;
 
+enum {
+    MISSION_TASK_CAPABILITY_POSITION_HOLD = 1u << 0,
+};
+
 typedef struct {
     uint64_t max_wait_us;
     MissionFallbackAction on_timeout;
@@ -34,6 +38,12 @@ typedef struct {
     MissionState state;
     int fault_code;
     uint8_t control_valid;
+    /* Explicit preflight wait, no control/height/position estimate claimed.
+     * Only IDLE without control/fault/landing is eligible on the ground;
+     * airborne/protected applications must treat it as missing control unless
+     * the application itself admitted its bounded once-only launch window.
+     * That exception is NOT a permission the task can grant itself. */
+    uint8_t waiting_for_position_entry;
     uint8_t request_position_hold;
     uint8_t request_landing;
     uint8_t request_attitude_recovery;
@@ -44,6 +54,12 @@ typedef struct {
     uint8_t committed_segment;
     /* Optional event from a task-local high-rate impact detector. */
     uint8_t impact_detected;
+    ImpactSource impact_source;
+    /* Control-layer-declared intentional yaw maneuver rate (dps, >=0) for
+     * the current tick. The safety layer widens ONLY the yaw-axis stability
+     * rate limit to this value. Zero means no commanded yaw maneuver.
+     * Declared by the task that commands the maneuver, not by callers. */
+    float commanded_yaw_rate_dps;
     ControlIntent control;
 } MissionStepOutput;
 
@@ -58,6 +74,9 @@ typedef struct {
     const char *name;
     void *context;
     mission_task_step_fn step;
+    /* Declares a concrete output capability for safe application binding;
+     * this is metadata, not proof that the current step succeeded. */
+    uint32_t capabilities;
     /* Optional task-owned policy. A NULL policy means the supervisor must
      * use an explicit system default rather than inventing task semantics. */
     const MissionFallbackPolicy *fallback_policy;

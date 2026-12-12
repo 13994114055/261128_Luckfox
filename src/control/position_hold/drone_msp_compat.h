@@ -12,7 +12,9 @@
 #define MSP_BF_SENSOR_CONFIG 96
 /* Standard BF packets have no FC timestamps or sequence IDs. Each command
  * has one outstanding request; timestamps below are conservative host times. */
-#define MSP2_DRONE_STATE_SNAPSHOT 0x2F30
+#ifndef MSP2_DRONE_STATE_SNAPSHOT
+#define MSP2_DRONE_STATE_SNAPSHOT 0x2F30u
+#endif
 #define MSP_SNAPSHOT_PENDING 8
 #define MSP_GYRO_HISTORY 32
 #define MSP_SNAPSHOT_TIMEOUT_MS 60

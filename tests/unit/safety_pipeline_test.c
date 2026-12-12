@@ -24,10 +24,12 @@ int main(void)
 
     input.evidence = SAFETY_EVIDENCE_IMPACT;
     input.committed_segment = 0;
+    input.impact_source = IMPACT_SOURCE_DOORFRAME;
     assert(safety_pipeline_step(&pipeline, &input, &output) == 0);
     assert(output.state == RECOVERY_STATE_ATTITUDE);
     assert(output.cancel_forward == 1);
     assert(output.level_attitude == 1);
+    assert(output.impact_source == IMPACT_SOURCE_DOORFRAME);
 
     input.evidence = SAFETY_EVIDENCE_NONE;
     input.attitude_stable = 1;

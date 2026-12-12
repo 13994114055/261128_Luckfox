@@ -70,6 +70,7 @@ output/
 
 # Downloaded SDKs, sysroots, and vendor archives
 sdk/
+/luckfox-pico/
 sysroot/
 toolchain/
 third_party/build/
@@ -88,3 +89,10 @@ coverage/
 pytest_cache/
 __pycache__/
 *.py[cod]
+
+# SD card image directories (extracted locally, not for Git)
+Luckfox_Pico_Mini_B_MicroSD_250313/
+Ubuntu_Luckfox_Pico_Mini_B_MicroSD_250313/
+
+# Compiled test binaries (source in tests/unit/, binaries in tests/)
+tests/*_test

@@ -1,5 +1,6 @@
 #include "safety_supervisor.h"
 
+#include <math.h>
 #include <string.h>
 
 static int source_unavailable(const HealthSourceObservation *source)
@@ -64,11 +65,20 @@ int safety_supervisor_classify(const SafetySupervisorInput *input,
     if (!input || !decision) return -1;
     safety_decision_reset(decision);
     decision->evidence = input->evidence;
+    if ((input->evidence & SAFETY_EVIDENCE_IMPACT) != 0 ||
+        input->impact_detected ||
+        input->impact_source != IMPACT_SOURCE_NONE) {
+        decision->impact_source = input->impact_source != IMPACT_SOURCE_NONE
+                                      ? input->impact_source
+                                      : IMPACT_SOURCE_UNKNOWN_EXTERNAL;
+    }
 
     uint8_t attitude_stable = input->attitude_stable;
     if (input->attitude && input->attitude_policy) {
         if (attitude_health_is_stable(input->attitude,
                                       input->attitude_policy,
+                                      isfinite(input->yaw_rate_expected_dps) ?
+                                          input->yaw_rate_expected_dps : 0.0f,
                                       &attitude_stable) != 0)
             return -1;
         if (!attitude_stable)
@@ -78,8 +88,7 @@ int safety_supervisor_classify(const SafetySupervisorInput *input,
 
     /* A detected impact starts the post-impact recovery sequence even when
      * the first attitude sample still looks stable. */
-    if ((input->evidence & SAFETY_EVIDENCE_IMPACT) != 0 ||
-        input->impact_detected) {
+    if (decision->impact_source != IMPACT_SOURCE_NONE) {
         decision->level = SAFETY_LEVEL_ATTITUDE_RECOVERY;
         decision->pause_task = 1;
         decision->request_attitude_recovery = 1;
@@ -95,6 +104,38 @@ int safety_supervisor_classify(const SafetySupervisorInput *input,
         decision->request_attitude_recovery = 1;
         return 0;
     }
+
+    /* Recover attitude first when necessary, then execute the persistent
+     * landing request. A task fault does not authorize motor shutdown. */
+    if (input->request_landing) {
+        if (input->landing_retry_window && input->position_hold_available &&
+            input->flow_available &&
+            !(input->evidence & (SAFETY_EVIDENCE_GYRO_UNAVAILABLE |
+                SAFETY_EVIDENCE_MSP_UNAVAILABLE | SAFETY_EVIDENCE_LOW_BATTERY |
+                SAFETY_EVIDENCE_RANGE_SILENT | SAFETY_EVIDENCE_RANGE_LOW_QUALITY |
+                SAFETY_EVIDENCE_FLOW_SILENT | SAFETY_EVIDENCE_FLOW_LOW_QUALITY))) {
+            decision->level = SAFETY_LEVEL_AIRBORNE_HOLD;
+            decision->pause_task = 1;
+            decision->request_position_hold = 1;
+            return 0;
+        }
+        decision->level = SAFETY_LEVEL_EMERGENCY;
+        decision->pause_task = 1;
+        decision->request_landing = 1;
+        return 0;
+    }
+
+    /* This stage has NOT launched and emits no flight control. Keep truthful
+     * health/evidence, but do not turn expected near-ground missing flow into
+     * a persistent airborne recovery that blocks first valid entry. Never
+     * clear a previous recovery here; impact/attitude/landing already won. */
+    if (input->waiting_for_position_entry && !input->airborne &&
+        !input->committed_segment) return 0;
+
+    /* FlightApp owns the finite launch window, not the task. Initial missing
+     * flow is expected here even if range has already confirmed airborne.
+     * Evidence is retained; existing recovery state is never reset. */
+    if (input->takeoff_entry_window && !input->committed_segment) return 0;
 
     const uint32_t flow_silent = input->evidence & SAFETY_EVIDENCE_FLOW_SILENT;
     const uint32_t flow_low = input->evidence & SAFETY_EVIDENCE_FLOW_LOW_QUALITY;

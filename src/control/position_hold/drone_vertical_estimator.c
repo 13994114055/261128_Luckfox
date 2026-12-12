@@ -27,7 +27,14 @@ int vertical_accel_ready(const MspClient *m, uint64_t now)
 int vertical_estimator_update(VerticalEstimator *e, const MspClient *m, uint64_t now,
                               float range, uint64_t stamp, int range_valid)
 {
-    if (!e || !m) return -1;
+    if (!m) return -1;
+    return vertical_estimator_update_range(e, now, range, stamp, range_valid);
+}
+
+int vertical_estimator_update_range(VerticalEstimator *e, uint64_t now,
+                                    float range, uint64_t stamp, int range_valid)
+{
+    if (!e) return -1;
     e->fresh_correction = 0;
     e->correction_dt_s = 0.0f;
     range_valid = range_valid && stamp && now >= stamp && now - stamp <= 100 &&
@@ -93,7 +100,10 @@ int vertical_estimator_update(VerticalEstimator *e, const MspClient *m, uint64_t
             }
             if (e->uncertain_count >= 3 && stamp >= e->uncertain_since_ms &&
                 stamp - e->uncertain_since_ms >= 40 && range >= 0.12f) {
-                e->ground_m = predicted - e->uncertain_range_m;
+                if (e->ground_locked)
+                    e->altitude_m = range + e->ground_m;
+                else
+                    e->ground_m = predicted - e->uncertain_range_m;
                 e->last_accepted_z_m = range + e->ground_m;
                 e->last_accepted_ms = stamp;
                 e->velocity_m_s = 0.0f;
@@ -135,7 +145,8 @@ int vertical_estimator_update(VerticalEstimator *e, const MspClient *m, uint64_t
                 /* Persistent, coherent new ground (>=200 ms & >=11 frames):
                  * rebase the surface, never z or vz. Transient spikes/glitches
                  * (<200 ms) therefore cause zero thrust or altitude kick. */
-                if (e->candidate_count >= VERTICAL_TERRAIN_MIN_SAMPLES &&
+                if (!e->ground_locked &&
+                    e->candidate_count >= VERTICAL_TERRAIN_MIN_SAMPLES &&
                     stamp >= e->candidate_since_ms &&
                     stamp - e->candidate_since_ms >= VERTICAL_TERRAIN_MIN_MS) {
                     e->ground_m = e->candidate_ground_m;

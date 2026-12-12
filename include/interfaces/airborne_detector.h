@@ -10,7 +10,8 @@ typedef enum {
 } AirborneState;
 
 typedef struct {
-    /* Initial takeoff threshold proposed for the downward rangefinder. */
+    /* Same sensor-to-surface distance coordinate as range_mm, including any
+     * explicitly configured sensor offset; NOT height above takeoff pose. */
     int32_t range_threshold_mm;
     /* Require this many distinct usable range packets above the threshold. */
     uint16_t confirm_sample_count;

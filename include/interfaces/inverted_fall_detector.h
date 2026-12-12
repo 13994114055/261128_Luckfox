@@ -9,13 +9,11 @@ typedef enum {
     INVERTED_FALL_CONFIRMED,
 } InvertedFallState;
 
-typedef struct {
-    /* Must be greater than 90 degrees. This is the body thrust-axis tilt
-     * relative to world-up, computed from roll and pitch together. */
-    float tilt_threshold_deg;
-    /* Continuous time above the tilt threshold before disarm is requested. */
-    uint64_t confirm_duration_us;
-} InvertedFallConfig;
+/* Fixed user policy: total thrust-axis tilt >90deg continuously for 0.6s.
+ * Once stopped, wait 6s before requesting hardware/current-attitude inspection.
+ * Neither the delay nor sensor health proves touchdown or hardware integrity. */
+#define INVERTED_FALL_CONFIRM_US UINT64_C(600000)
+#define INVERTED_FALL_INSPECTION_WAIT_US UINT64_C(6000000)
 
 typedef struct {
     float roll_deg;
@@ -30,18 +28,27 @@ typedef struct {
     float total_tilt_deg;
     uint64_t candidate_since_us;
     uint8_t request_disarm;
+    uint8_t inspection_required;
+    uint8_t attitude_usable;
+    uint8_t currently_inverted;
 } InvertedFallOutput;
 
 typedef struct {
     InvertedFallState state;
     uint64_t candidate_since_us;
+    uint64_t stop_sent_us;
+    uint8_t stop_sent;
 } InvertedFallDetector;
 
 void inverted_fall_detector_init(InvertedFallDetector *detector);
 
+/* Record the first successful HOST submission of the latched stop command.
+ * Retries do not restart the 6s wait; this is not FC/rotor-stop feedback. */
+void inverted_fall_detector_note_stop_sent(InvertedFallDetector *detector,
+                                          uint64_t now_us);
+
 /* Pure state update. A confirmed event stays latched until reinitialized. */
 int inverted_fall_detector_step(InvertedFallDetector *detector,
-                                const InvertedFallConfig *config,
                                 const InvertedFallInput *input,
                                 uint64_t now_us,
                                 InvertedFallOutput *output);

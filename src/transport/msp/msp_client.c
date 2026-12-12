@@ -3,6 +3,28 @@
 
 #include <string.h>
 #include <errno.h>
+#include <time.h>
+
+static int monotonic_ns(uint64_t *out)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1;
+    *out = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+    return 0;
+}
+
+/* A receive deadline per attempt; unrelated traffic never extends it. */
+static int receive_slice(uint64_t start, int timeout_ms)
+{
+    uint64_t now;
+    if (monotonic_ns(&now) != 0 || now < start) return -1;
+    if (timeout_ms <= 0) return 0;
+    const uint64_t budget = (uint64_t)timeout_ms * 1000000ULL;
+    const uint64_t elapsed = now - start;
+    if (elapsed >= budget) return 0;
+    const uint64_t ms = (budget - elapsed + 999999ULL) / 1000000ULL;
+    return ms > 50 ? 50 : (int)ms;
+}
 
 int msp_client_open(msp_client_t *c, const char *dev, int baud)
 {
@@ -55,17 +77,28 @@ int msp_client_request(msp_client_t *c, uint8_t cmd,
         }
         if (msp_client_send(c, cmd, payload, len) < 0) return -2;
 
-        int remain = c->timeout_ms;
+        uint64_t start;
+        if (monotonic_ns(&start) != 0) return -2;
         msp_frame_t f;
-        while (remain > 0) {
+        for (;;) {
+            int slice = receive_slice(start, c->timeout_ms);
+            if (slice < 0) return -2;
+            if (slice == 0) break;
             uint8_t buf[256];
-            int n = msp_io_read(&c->io, buf, sizeof(buf), remain > 50 ? 50 : remain);
+            int n = msp_io_read(&c->io, buf, sizeof(buf), slice);
             if (n < 0) return -2;
-            remain -= (n > 0) ? 0 : 50;    /* 有数据就重置小片超时 */
+            slice = receive_slice(start, c->timeout_ms);
+            if (slice < 0) return -2;
+            if (slice == 0) break;
             if (n == 0) continue;
 
             for (int i = 0; i < n; i++) {
-                if (msp_parser_feed(&c->parser, buf[i], &f)) {
+                const uint32_t bad_before = c->parser.checksum_errors;
+                const int frame_complete =
+                    msp_parser_feed(&c->parser, buf[i], &f);
+                c->stats.bad_frame +=
+                    c->parser.checksum_errors - bad_before;
+                if (frame_complete) {
                     c->stats.rx++;
                     if (f.cmd == cmd) {
                         if (resp) *resp = f;
@@ -98,13 +131,18 @@ int msp_client_request_v2(msp_client_t *c, uint16_t cmd,
 
         msp2_parser_t parser;
         msp2_parser_init(&parser);
-        int remain = c->timeout_ms;
-        while (remain > 0) {
+        uint64_t start;
+        if (monotonic_ns(&start) != 0) return -2;
+        for (;;) {
+            int slice = receive_slice(start, c->timeout_ms);
+            if (slice < 0) return -2;
+            if (slice == 0) break;
             uint8_t buf[256];
-            int slice = remain > 50 ? 50 : remain;
             int n = msp_io_read(&c->io, buf, sizeof(buf), slice);
             if (n < 0) return -2;
-            remain -= (n > 0) ? 0 : slice;
+            slice = receive_slice(start, c->timeout_ms);
+            if (slice < 0) return -2;
+            if (slice == 0) break;
             if (n == 0) continue;
             for (int i = 0; i < n; ++i) {
                 msp2_frame_t f;

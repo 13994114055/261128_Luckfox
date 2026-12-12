@@ -54,10 +54,52 @@ int main(void)
     input.evidence = SAFETY_EVIDENCE_IMPACT;
     input.attitude_stable = 1;
     input.committed_segment = 1;
+    input.impact_source = IMPACT_SOURCE_UNKNOWN_EXTERNAL;
     assert(safety_supervisor_classify(&input, &decision) == 0);
     assert(decision.level == SAFETY_LEVEL_ATTITUDE_RECOVERY);
     assert(decision.pause_task == 1);
     assert(decision.request_attitude_recovery == 1);
+    assert(decision.impact_source == IMPACT_SOURCE_UNKNOWN_EXTERNAL);
+
+    input.evidence = SAFETY_EVIDENCE_NONE;
+    input.impact_detected = 1;
+    input.impact_source = IMPACT_SOURCE_NONE;
+    assert(safety_supervisor_classify(&input, &decision) == 0);
+    assert(decision.impact_source == IMPACT_SOURCE_UNKNOWN_EXTERNAL);
+
+    SafetySupervisorInput waiting = {
+        .evidence = SAFETY_EVIDENCE_FLOW_SILENT | SAFETY_EVIDENCE_RANGE_SILENT,
+        .attitude_stable = 1, .waiting_for_position_entry = 1,
+    };
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_NORMAL);
+    assert(decision.evidence == waiting.evidence); /* Health was not fabricated. */
+    assert(!decision.request_sensor_reacquire && !decision.request_flow_serial_reopen);
+    waiting.airborne = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_TASK_WAIT);
+    waiting.takeoff_entry_window = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_NORMAL && decision.evidence == waiting.evidence);
+    waiting.request_landing = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_EMERGENCY);
+    waiting.request_landing = 0; waiting.attitude_stable = 0;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_ATTITUDE_RECOVERY);
+    waiting.attitude_stable = 1; waiting.impact_detected = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_ATTITUDE_RECOVERY);
+    waiting.impact_detected = 0; waiting.takeoff_entry_window = 0;
+    waiting.airborne = 0; waiting.request_landing = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_EMERGENCY && decision.request_landing);
+    waiting.request_landing = 0; waiting.attitude_stable = 0;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_ATTITUDE_RECOVERY);
+    waiting.attitude_stable = 1; waiting.impact_detected = 1;
+    assert(safety_supervisor_classify(&waiting, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_ATTITUDE_RECOVERY);
 
     AttitudeHealthInput attitude = {
         .roll_deg = 20.0f,
@@ -101,6 +143,27 @@ int main(void)
     assert(safety_evidence_from_health(&health, &evidence_policy, &evidence) == 0);
     assert((evidence & SAFETY_EVIDENCE_FLOW_SILENT) != 0);
 
+    SafetySupervisorInput retry = {.attitude_stable = 1, .airborne = 1,
+        .request_landing = 1, .landing_retry_window = 1,
+        .position_hold_available = 1, .flow_available = 1};
+    assert(safety_supervisor_classify(&retry, &decision) == 0);
+    assert(decision.level == SAFETY_LEVEL_AIRBORNE_HOLD);
+    assert(decision.request_position_hold && !decision.request_landing);
+    retry.impact_detected = 1;
+    assert(safety_supervisor_classify(&retry, &decision) == 0);
+    assert(decision.request_attitude_recovery);
+    retry.impact_detected = 0; retry.attitude_stable = 0;
+    assert(safety_supervisor_classify(&retry, &decision) == 0);
+    assert(decision.request_attitude_recovery);
+    retry.attitude_stable = 1;
+    const uint32_t blockers[] = {SAFETY_EVIDENCE_RANGE_SILENT,
+        SAFETY_EVIDENCE_FLOW_SILENT, SAFETY_EVIDENCE_GYRO_UNAVAILABLE,
+        SAFETY_EVIDENCE_MSP_UNAVAILABLE, SAFETY_EVIDENCE_LOW_BATTERY};
+    for (unsigned i = 0; i < sizeof(blockers) / sizeof(blockers[0]); ++i) {
+        retry.evidence = blockers[i];
+        assert(safety_supervisor_classify(&retry, &decision) == 0);
+        assert(decision.request_landing && !decision.request_position_hold);
+    }
     puts("safety supervisor decision reset PASS");
     return 0;
 }

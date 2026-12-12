@@ -1,5 +1,7 @@
 #include "drone_position_hold_core.h"
 #include "drone_flight_constants.h"
+#include "altitude_feedback.h"
+#include "horizontal_feedback.h"
 
 #include <math.h>
 #include <string.h>
@@ -7,18 +9,7 @@
 #define POSITION_HOLD_MIN_QUALITY 90
 #define POSITION_HOLD_MIN_RANGE_MM 80
 #define POSITION_HOLD_MAX_RANGE_MM 6000
-#define POSITION_HOLD_MAX_SPEED_M_S 7.0f
-#define POSITION_HOLD_MAX_ACCEL_M_S2 1.5f
-#define POSITION_HOLD_MAX_TILT_RAD 0.17453293f
-#define POSITION_HOLD_MAX_POSITION_M 3.0f
-#define POSITION_HOLD_POSITION_GAIN 1.3f
-#define POSITION_HOLD_VELOCITY_GAIN 2.4f
-#define POSITION_HOLD_INTEGRAL_GAIN 0.25f
-#define POSITION_HOLD_MAX_TRIM_ACCEL_M_S2 0.60f
 #define POSITION_HOLD_ATTITUDE_GAIN 4.0f
-#define POSITION_HOLD_BRAKE_MAX_ACCEL_M_S2 1.0f
-#define POSITION_HOLD_BRAKE_INTEGRAL_GAIN 0.60f
-#define POSITION_HOLD_BRAKE_JERK_M_S3 3.0f
 #define POSITION_HOLD_YAW_GAIN 2.5f
 #define GRAVITY_M_S2 9.81f
 #define DEG_TO_RAD 0.01745329251994329577f
@@ -61,7 +52,7 @@ void position_hold_request_landing(PositionHold *hold, uint64_t now_ms, const ch
     hold->height_target_m = hold->height_m;
     hold->horizontal_latched = 1;
     hold->landing_hover_force_n = fmaxf(0.0f,
-        FLIGHT_MASS_KG * (GRAVITY_M_S2 + hold->vertical_integral));
+        FLIGHT_MASS_KG * (GRAVITY_M_S2 + hold->altitude.integral_m_s2));
     hold->landing_settle_force_n = hold->landing_hover_force_n;
     hold->landing_reason = reason ? reason : "safety_landing";
     hold->reason = hold->landing_reason;
@@ -109,7 +100,8 @@ static int attitude_valid(const MspClient *msp, uint64_t now_ms)
 
 static const char *range_reason(const Mtf02Sample *s, uint64_t now)
 {
-    if (!s || !s->range_received_ms || now < s->range_received_ms ||
+    if (!s || !s->range_valid) return "range_invalid";
+    if (!s->range_received_ms || now < s->range_received_ms ||
         now - s->range_received_ms > MTF02_MAX_AGE_MS) return "range_stale";
     if (!s->range_quality) return "range_quality";
     if (s->distance_mm < POSITION_HOLD_MIN_RANGE_MM) return "range_too_close";
@@ -125,10 +117,11 @@ static const char *flow_reason(const Mtf02Sample *s, uint64_t now)
     return NULL;
 }
 
-/* Flow describes motion before reception. The effective 37 ms offset was
- * identified in flight under the current flow/FC timestamp convention.
+/* Flow describes motion before reception. The inherited 37 ms offset is
+ * an unverified assumption for this Luckfox/MTF/Betaflight installation.
  * Integrate interpolated gyro over that past interval; never extrapolate or
- * wait for newer gyro. The no-history path supports standalone callers. */
+ * wait for newer gyro. The no-history path supports standalone callers but
+ * uses instantaneous rates; it does not establish time-aligned compensation. */
 static int flow_gyro(const Mtf02Sample *s, const MspClient *m, float rates[2])
 {
     if (!m->gyro_history_count) {
@@ -167,18 +160,39 @@ static int flow_gyro(const Mtf02Sample *s, const MspClient *m, float rates[2])
     return 0;
 }
 
+/* Compass heading rate from consecutive observations (rad/s, CW positive).
+ * Wrap-aware; returns 0 for stale/invalid input so no lever correction is
+ * applied rather than inventing a rotation rate. */
+static float heading_rate_rad_s(float yaw_deg, float last_yaw_deg,
+                                uint64_t now_ms, uint64_t last_yaw_ms, int yaw_seen)
+{
+    if (!yaw_seen || !isfinite(yaw_deg) || !isfinite(last_yaw_deg) ||
+        now_ms <= last_yaw_ms) return 0.0f;
+    const float dt_s = (float)(now_ms - last_yaw_ms) * 0.001f;
+    if (dt_s <= 0.0f || dt_s > 1.0f) return 0.0f;
+    float delta = yaw_deg - last_yaw_deg;
+    while (delta > 180.0f) delta -= 360.0f;
+    while (delta < -180.0f) delta += 360.0f;
+    const float rate = delta * DEG_TO_RAD / dt_s;
+    return isfinite(rate) && fabsf(rate) <= 10.0f ? rate : 0.0f;
+}
+
 static int estimate_velocity_at_height(const Mtf02Sample *sample, const MspClient *msp,
                                        unsigned alignment, float rotation_deg,
+                                       float heading_rate_rad_s,
+                                       float offset_forward_m, float offset_left_m,
                                        float height_m, float velocity_north[2], PositionHold *diagnostic)
 {
     if (!isfinite(height_m) || height_m < 0.05f || height_m > 6.5f) return -1;
+    if (!isfinite(heading_rate_rad_s) || !isfinite(offset_forward_m) ||
+        !isfinite(offset_left_m)) return -1;
     float gyro[2];
     if (flow_gyro(sample, msp, gyro)) return -1;
     const float rotation = rotation_deg * DEG_TO_RAD;
     const float c = cosf(rotation), s = sinf(rotation);
     float sensor_x, sensor_y;
-    /* Match INAV's applySensorAlignment enum before the optional installation
-     * rotation. Downward-facing MTF-02P uses CW270_DEG_FLIP (enum 8). */
+    /* Apply the configured sensor-axis mapping before optional installation
+     * rotation. The current Micolink calibration preserves X and flips Y. */
     switch (alignment) {
     case 0:
     case 1: sensor_x = sample->flow_rate_x_rad_s; sensor_y = sample->flow_rate_y_rad_s; break;
@@ -195,6 +209,13 @@ static int estimate_velocity_at_height(const Mtf02Sample *sample, const MspClien
     const float flow_y = s * sensor_x + c * sensor_y;
     const float body_forward = -(flow_y - gyro[1]) * height_m;
     const float body_left = (flow_x - gyro[0]) * height_m;
+    /* Lever arm: the flow sensor sits at (offset_forward_m, offset_left_m)
+     * from the rotation center, so a compass yaw rate h' moves the sensor
+     * itself by (h'*a_left, -h'*a_forward) in body axes. That rigid-body
+     * motion is not translation of the center; subtract it. Derivation is
+     * sign-safe because h' comes from the unambiguous compass heading. */
+    const float center_forward = body_forward - heading_rate_rad_s * offset_left_m;
+    const float center_left = body_left + heading_rate_rad_s * offset_forward_m;
     const float roll = msp->roll_deg * DEG_TO_RAD;
     const float pitch = msp->pitch_deg * DEG_TO_RAD;
     const float yaw = msp->yaw_deg * DEG_TO_RAD;
@@ -203,8 +224,8 @@ static int estimate_velocity_at_height(const Mtf02Sample *sample, const MspClien
     const float cy = cosf(yaw), sy = sinf(yaw);
 
     /* INAV RPY uses -heading in its matrix; negate earth Y to obtain NEU. */
-    velocity_north[0] = cy * cp * body_forward + (cy * sp * sr + sy * cr) * body_left;
-    velocity_north[1] = sy * cp * body_forward + (sy * sp * sr - cy * cr) * body_left;
+    velocity_north[0] = cy * cp * center_forward + (cy * sp * sr + sy * cr) * center_left;
+    velocity_north[1] = sy * cp * center_forward + (sy * sp * sr - cy * cr) * center_left;
     if (!isfinite(velocity_north[0]) || !isfinite(velocity_north[1]) ||
         hypotf(velocity_north[0], velocity_north[1]) > POSITION_HOLD_MAX_SPEED_M_S) return -1;
     if (diagnostic) {
@@ -216,11 +237,15 @@ static int estimate_velocity_at_height(const Mtf02Sample *sample, const MspClien
 
 static int estimate_velocity(const Mtf02Sample *sample, const MspClient *msp,
                              unsigned alignment, float rotation_deg,
+                             float heading_rate_rad_s,
+                             float offset_forward_m, float offset_left_m,
                              float velocity_north[2])
 {
     const float height = sample->distance_mm * 0.001f *
                          cosf(msp->roll_deg * DEG_TO_RAD) * cosf(msp->pitch_deg * DEG_TO_RAD);
-    return estimate_velocity_at_height(sample, msp, alignment, rotation_deg, height, velocity_north, NULL);
+    return estimate_velocity_at_height(sample, msp, alignment, rotation_deg,
+                                       heading_rate_rad_s, offset_forward_m,
+                                       offset_left_m, height, velocity_north, NULL);
 }
 
 static void gyro_at(const MspClient *m, double t, float w[3])
@@ -296,12 +321,8 @@ static void control_attitude(PositionHold *h,const MspClient *m,uint64_t now)
 
 static void horizontal_rates(PositionHold *h,const MspClient *m,uint64_t now,float rates[3])
 {
-    float yaw=m->yaw_deg*DEG_TO_RAD,c=cosf(yaw),s=sinf(yaw);
-    float an=h->horizontal_accel_m_s2[0],ae=h->horizontal_accel_m_s2[1];
-    float target_pitch=atan2f(c*an+s*ae,GRAVITY_M_S2);
-    float target_roll=atan2f(-s*an+c*ae,GRAVITY_M_S2);
-    target_pitch=clip(target_pitch,-POSITION_HOLD_MAX_TILT_RAD,POSITION_HOLD_MAX_TILT_RAD);
-    target_roll=clip(target_roll,-POSITION_HOLD_MAX_TILT_RAD,POSITION_HOLD_MAX_TILT_RAD);
+    horizontal_feedback_tilt(&h->horizontal, m->yaw_deg, h->target_tilt_rad);
+    const float target_roll=h->target_tilt_rad[0], target_pitch=h->target_tilt_rad[1];
     control_attitude(h,m,now);
     float roll=h->control_attitude_deg[0]*DEG_TO_RAD;
     float pitch=h->control_attitude_deg[1]*DEG_TO_RAD;
@@ -317,9 +338,11 @@ int position_hold_ready(const Mtf02Sample *sample, uint64_t now,
                         const MspClient *msp, unsigned alignment, float rotation_deg)
 {
     float velocity[2];
+    /* Readiness check only: no lever correction (heading-rate unknown here). */
     return position_hold_height_ready(sample, now, msp) && !flow_reason(sample, now) &&
            alignment <= 8 && isfinite(rotation_deg) && fabsf(rotation_deg) <= 360.0f &&
-           !estimate_velocity(sample, msp, alignment, rotation_deg, velocity);
+           !estimate_velocity(sample, msp, alignment, rotation_deg,
+                              0.0f, 0.0f, 0.0f, velocity);
 }
 
 int position_hold_height_ready(const Mtf02Sample *sample, uint64_t now, const MspClient *msp)
@@ -330,9 +353,18 @@ int position_hold_height_ready(const Mtf02Sample *sample, uint64_t now, const Ms
 
 void position_hold_prefilter_observe(HoldPrefilter *pre, const Mtf02Sample *sample,
                                      uint64_t now_ms, const MspClient *msp,
-                                     unsigned alignment, float rotation_deg)
+                                     unsigned alignment, float rotation_deg,
+                                     float offset_forward_m, float offset_left_m)
 {
     if (!pre || !sample || !msp) return;
+    /* Lever-arm yaw-rate estimate from the compass heading itself. */
+    const float pre_heading_rate = heading_rate_rad_s(msp->yaw_deg, pre->last_yaw_deg,
+                                                       now_ms, pre->last_yaw_ms, pre->yaw_seen);
+    if (isfinite(msp->yaw_deg)) {
+        pre->last_yaw_deg = msp->yaw_deg;
+        pre->last_yaw_ms = now_ms;
+        pre->yaw_seen = 1;
+    }
     if (position_hold_height_ready(sample, now_ms, msp)) {
         if (!pre->height_ready_since_ms || now_ms < pre->height_ready_since_ms)
             pre->height_ready_since_ms = now_ms;
@@ -368,7 +400,8 @@ void position_hold_prefilter_observe(HoldPrefilter *pre, const Mtf02Sample *samp
         float gyro[2], velocity[2];
         int coverage = flow_gyro(flow, msp, gyro);
         if (!coverage && position_hold_ready(flow, now_ms, msp, alignment, rotation_deg) &&
-            !estimate_velocity(flow, msp, alignment, rotation_deg, velocity)) {
+            !estimate_velocity(flow, msp, alignment, rotation_deg,
+                               pre_heading_rate, offset_forward_m, offset_left_m, velocity)) {
             if (!pre->flow_ready_since_ms || now_ms < pre->flow_ready_since_ms)
                 pre->flow_ready_since_ms = now_ms;
             if (pre->flow_initialized && flow->received_ms > pre->last_flow_ms &&
@@ -431,17 +464,17 @@ void position_hold_apply_prefilter(PositionHold *hold, const HoldPrefilter *pre,
                                      0.08f, 5.8f);
     }
     if (pre->hover_bias_valid)
-        hold->vertical_integral = clip(pre->learned_hover_bias_m_s2, -1.5f, 2.5f);
+        hold->altitude.integral_m_s2 = clip(pre->learned_hover_bias_m_s2, -1.5f, 2.5f);
 
     float vertical_cos = fmaxf(0.5f, cosf(msp->roll_deg * DEG_TO_RAD) *
                                      cosf(msp->pitch_deg * DEG_TO_RAD));
-    hold->target_vertical_speed_m_s = clip(2.0f * (hold->height_target_m - hold->height_m), -0.6f, 0.8f);
-    float speed_error = hold->target_vertical_speed_m_s - hold->vertical_speed_m_s;
-    float az = clip(5.0f * speed_error + hold->vertical_integral, -3.0f, 5.0f);
+    hold->altitude.target_speed_m_s = clip(2.0f * (hold->height_target_m - hold->height_m), -0.6f, 0.8f);
+    float speed_error = hold->altitude.target_speed_m_s - hold->vertical_speed_m_s;
+    float az = clip(5.0f * speed_error + hold->altitude.integral_m_s2, -3.0f, 5.0f);
     float force_limit = FLIGHT_MAX_THRUST_N;
     if (isfinite(msp->battery_volts) && msp->battery_volts > 0.0f)
         force_limit = fminf(force_limit, FLIGHT_MAX_THRUST_N * powf(msp->battery_volts / 3.5f, 2.0f));
-    hold->thrust_n = clip(FLIGHT_MASS_KG * (GRAVITY_M_S2 + az) / vertical_cos, 0.0f, force_limit);
+    hold->altitude.thrust_n = clip(FLIGHT_MASS_KG * (GRAVITY_M_S2 + az) / vertical_cos, 0.0f, force_limit);
 }
 
 void position_hold_sync_prefilter(PositionHold *hold, HoldPrefilter *pre,
@@ -466,11 +499,11 @@ void position_hold_sync_prefilter(PositionHold *hold, HoldPrefilter *pre,
         hold->horizontal_reason="none";
         hold->flow_ready_since_ms=pre->flow_ready_since_ms;
     }
-    if (hold->vertical.mode == VERTICAL_TRACKING && !hold->thrust_limited &&
+    if (hold->vertical.mode == VERTICAL_TRACKING && !hold->altitude.limited &&
         now_ms >= hold->engaged_ms && now_ms - hold->engaged_ms >= 400 &&
         fabsf(hold->height_target_m - hold->height_m) <= 0.12f &&
         fabsf(hold->vertical_speed_m_s) <= 0.20f) {
-        float target = clip(hold->vertical_integral, -1.5f, 2.5f);
+        float target = clip(hold->altitude.integral_m_s2, -1.5f, 2.5f);
         if (!pre->hover_bias_valid) {
             pre->learned_hover_bias_m_s2 = target;
             pre->hover_bias_valid = 1;
@@ -505,15 +538,24 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
                        const Mtf02Sample *flow_sample,
                        uint64_t now_ms, const MspClient *msp,
                        unsigned alignment, float sensor_rotation_deg,
+                       float offset_forward_m, float offset_left_m,
                        float rates[3])
 {
-    float velocity[2], acceleration_north=0.0f, acceleration_east=0.0f;
+    float velocity[2];
 
     if (!hold || !rates) return -1;
     if (hold->range_fault && !hold->landing_active) return -1;
     if (!attitude_valid(msp, now_ms)) {
         hold->reason = "attitude_unusable";
         return -1;
+    }
+    /* Lever-arm yaw rate from the compass heading; sign-safe by construction. */
+    const float lever_heading_rate = heading_rate_rad_s(msp->yaw_deg, hold->last_yaw_deg,
+                                                         now_ms, hold->last_yaw_ms, hold->yaw_seen);
+    if (isfinite(msp->yaw_deg)) {
+        hold->last_yaw_deg = msp->yaw_deg;
+        hold->last_yaw_ms = now_ms;
+        hold->yaw_seen = 1;
     }
     if (alignment > 8 || !isfinite(sensor_rotation_deg) || fabsf(sensor_rotation_deg) > 360.0f) {
         if (!hold->active) { hold->reason = "attitude_or_alignment"; return -1; }
@@ -546,7 +588,9 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
         int horizontal_ready = !flow_reason(sample, now_ms) &&
             position_hold_ready(flow_sample, now_ms, msp, alignment, sensor_rotation_deg);
         velocity[0] = velocity[1] = 0.0f;
-        if (horizontal_ready && estimate_velocity(flow_sample, msp, alignment, sensor_rotation_deg, velocity))
+        if (horizontal_ready && estimate_velocity(flow_sample, msp, alignment, sensor_rotation_deg,
+                                                  lever_heading_rate, offset_forward_m,
+                                                  offset_left_m, velocity))
             return -1;
         position_hold_reset(hold);
         hold->horizontal_latched = !horizontal_ready;
@@ -561,7 +605,7 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
         hold->velocity_east_m_s = velocity[1];
         hold->height_m = hold->height_target_m = height;
         hold->last_range_ms = sample->range_received_ms;
-        hold->thrust_n = FLIGHT_MASS_KG * GRAVITY_M_S2 / vertical_cos;
+        hold->altitude.thrust_n = FLIGHT_MASS_KG * GRAVITY_M_S2 / vertical_cos;
     }
     if (vertical_cos < cosf(25.0f * DEG_TO_RAD))
         position_hold_request_landing(hold, now_ms, "attitude_landing");
@@ -591,8 +635,8 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
             /* Preserve hover bias, but discard any transient climb demand.
              * Never add vertical force merely because a rejected measurement
              * or coasting estimate appears below the original target. */
-            hold->recovery_thrust_n = fminf(hold->thrust_n * vertical_cos,
-                fmaxf(0.0f, FLIGHT_MASS_KG * (GRAVITY_M_S2 + hold->vertical_integral)));
+            hold->recovery_thrust_n = fminf(hold->altitude.thrust_n * vertical_cos,
+                fmaxf(0.0f, FLIGHT_MASS_KG * (GRAVITY_M_S2 + hold->altitude.integral_m_s2)));
         }
     } else {
         hold->range_bad_since_ms = 0;
@@ -608,7 +652,11 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
         /* The ToF blind zone is below normal altitude-control admission.
          * Require new, stable close samples and a gradual unload near the
          * surface. A hovering roof return at 10 cm cannot stop the motors. */
-        int range_fresh = sample->range_received_ms && now_ms >= sample->range_received_ms &&
+        /* SensorManager retains raw values/quality/stamps when rejecting a
+         * blind-zone plateau. Freshness alone cannot make that valid again.
+         * This legacy heuristic is NOT a verified touchdown/stop authority. */
+        int range_fresh = sample->range_valid && sample->range_received_ms &&
+                          now_ms >= sample->range_received_ms &&
                           now_ms - sample->range_received_ms <= MTF02_MAX_AGE_MS &&
                           sample->range_quality && height > 0.0f;
         int close = range_fresh && height <= 0.06f &&
@@ -659,7 +707,9 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
         if (!bad_flow && hold->landing_active && vertical_cos<cosf(15.0f*DEG_TO_RAD))
             bad_flow="landing_attitude_recovery";
         if (!bad_flow && estimate_velocity_at_height(flow_sample, msp, alignment,
-                                                     sensor_rotation_deg, clearance_m, velocity, hold))
+                                                     sensor_rotation_deg, lever_heading_rate,
+                                                     offset_forward_m, offset_left_m,
+                                                     clearance_m, velocity, hold))
             bad_flow = "flow_velocity_or_gyro_window";
         if (bad_flow) {
             hold->flow_ready_since_ms=0;
@@ -675,7 +725,7 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
             hold->velocity_north_m_s*=decay;hold->velocity_east_m_s*=decay;
             if (hold->horizontal_mode==HOLD_HORIZONTAL_LEVEL) {
                 float trim_decay=step_dt>0.0f?expf(-step_dt/.5f):1.0f;
-                hold->integral_north_m_s2*=trim_decay;hold->integral_east_m_s2*=trim_decay;
+                hold->horizontal.integral_north_m_s2*=trim_decay;hold->horizontal.integral_east_m_s2*=trim_decay;
             }
         } else {
             int resumed=hold->flow_bad_since_ms!=0;
@@ -710,28 +760,21 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
                  * position error. Do not wind up while tilt/accel is limited. */
                 int brake=hold->landing_active || hold->horizontal_latched;
                 int qualified=!brake || now_ms-hold->flow_ready_since_ms>=POSITION_HOLD_READY_MS;
-                float raw_an=-POSITION_HOLD_VELOCITY_GAIN*vn;
-                float raw_ae=-POSITION_HOLD_VELOCITY_GAIN*ve;
-                if (!brake) {
-                    raw_an-=POSITION_HOLD_POSITION_GAIN*hold->position_north_m;
-                    raw_ae-=POSITION_HOLD_POSITION_GAIN*hold->position_east_m;
-                }
-                float limit=brake?POSITION_HOLD_BRAKE_MAX_ACCEL_M_S2:POSITION_HOLD_MAX_ACCEL_M_S2;
-                if (!gap && qualified && (!brake || clearance_m>.20f) &&
-                    hypotf(raw_an+hold->integral_north_m_s2,raw_ae+hold->integral_east_m_s2)<limit) {
-                    float in=brake?POSITION_HOLD_BRAKE_INTEGRAL_GAIN*vn:
-                                   POSITION_HOLD_INTEGRAL_GAIN*hold->position_north_m;
-                    float ie=brake?POSITION_HOLD_BRAKE_INTEGRAL_GAIN*ve:
-                                   POSITION_HOLD_INTEGRAL_GAIN*hold->position_east_m;
-                    hold->integral_north_m_s2=clip(hold->integral_north_m_s2-in*dt,
-                        -POSITION_HOLD_MAX_TRIM_ACCEL_M_S2,POSITION_HOLD_MAX_TRIM_ACCEL_M_S2);
-                    hold->integral_east_m_s2=clip(hold->integral_east_m_s2-ie*dt,
-                        -POSITION_HOLD_MAX_TRIM_ACCEL_M_S2,POSITION_HOLD_MAX_TRIM_ACCEL_M_S2);
+                if (!gap && qualified && (!brake || clearance_m>.20f)) {
+                    const HorizontalFeedbackInput trim_input = {
+                        .position_north_m = hold->position_north_m,
+                        .position_east_m = hold->position_east_m,
+                        .velocity_north_m_s = vn, .velocity_east_m_s = ve,
+                        .step_dt_s = dt, .braking = brake,
+                        .track_target = !brake,
+                    };
+                    horizontal_feedback_integrate(&hold->horizontal, &trim_input);
                 }
             }
             if (!hold->horizontal_latched && !hold->landing_active) {
-                hold->horizontal_mode=HOLD_HORIZONTAL_POSITION;
-                hold->horizontal_reason="none";
+                int velocity_target = hold->horizontal.target.mode == HORIZONTAL_TARGET_VELOCITY;
+                hold->horizontal_mode=velocity_target?HOLD_HORIZONTAL_VELOCITY:HOLD_HORIZONTAL_POSITION;
+                hold->horizontal_reason=velocity_target?"velocity_target":"none";
             } else if (now_ms-hold->flow_ready_since_ms>=POSITION_HOLD_READY_MS) {
                 hold->horizontal_mode=HOLD_HORIZONTAL_VELOCITY;
                 hold->horizontal_reason="velocity_brake";
@@ -765,84 +808,50 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
         hold->reason = hold->vertical.reason;
     }
 
-    /* Height -> vertical speed -> acceleration. Integral units are m/s^2:
-     * learn a bounded hover bias rather than a tiny position integral. */
-    hold->target_vertical_speed_m_s = clip(2.0f * (hold->height_target_m - hold->height_m), -0.6f, 0.8f);
-    if (hold->landing_active)
-        hold->target_vertical_speed_m_s = clip(hold->target_vertical_speed_m_s,
-                                              -POSITION_HOLD_LANDING_RATE_M_S, 0.0f);
-    float speed_error = hold->target_vertical_speed_m_s - hold->vertical_speed_m_s;
-    if (height_predicting) {
-        hold->target_vertical_speed_m_s = hold->landing_active ? -POSITION_HOLD_LANDING_RATE_M_S : 0.0f;
-        speed_error = 0.0f;
-    }
-    float p_acc = 5.0f * speed_error;
-    float force_limit = FLIGHT_MAX_THRUST_N;
-    if (isfinite(msp->battery_volts) && msp->battery_volts > 0.0f)
-        force_limit = fminf(force_limit, FLIGHT_MAX_THRUST_N * powf(msp->battery_volts / 3.5f, 2.0f));
-    float az_max = fminf(6.0f, force_limit * vertical_cos / FLIGHT_MASS_KG - GRAVITY_M_S2);
-    if (!height_predicting && range_dt > 0.0f) {
-        float bias = clip(hold->vertical_integral + 3.0f * speed_error * range_dt, -3.5f, 4.0f);
-        if ((p_acc + bias <= az_max || speed_error < 0.0f) &&
-            (p_acc + bias >= -4.0f || speed_error > 0.0f))
-            hold->vertical_integral = bias;
-    }
-    float az = clip(p_acc + hold->vertical_integral, -4.0f, az_max);
-    float wanted = clip((height_predicting ? hold->recovery_thrust_n :
-                         FLIGHT_MASS_KG * (GRAVITY_M_S2 + az)) / vertical_cos, 0.0f, force_limit);
-    if (hold->landing_active && height_predicting) {
-        /* No vertical observation: a bounded 6% support reduction is an
-         * open-loop descent fallback, never a measured descent-rate claim. */
-        float blend = clip((now_ms - hold->landing_started_ms) / 1000.0f, 0.0f, 1.0f);
-        wanted = clip(hold->landing_hover_force_n * (1.0f - 0.06f * blend) / vertical_cos,
-                      0.0f, force_limit);
-    }
-    if (hold->landing_active && hold->landing_touchdown_since_ms &&
-        now_ms - hold->landing_touchdown_since_ms >= 600)
-        wanted = fminf(wanted, hold->landing_settle_force_n / vertical_cos);
-    if (hold->landed) wanted = 0.0f;
-    float next = step_dt > 0.0f ?
-                 clip(wanted, hold->thrust_n - 2.5f * step_dt, hold->thrust_n + 3.5f * step_dt) :
-                 hold->thrust_n;
-    hold->thrust_limited = height_predicting || fabsf(az - p_acc - hold->vertical_integral) > 1e-5f ||
-                           fabsf(next - wanted) > 1e-5f;
-    hold->thrust_n = next;
-
-    if (hold->horizontal_mode!=HOLD_HORIZONTAL_LEVEL && !hold->landed) {
-        acceleration_north=-POSITION_HOLD_VELOCITY_GAIN*hold->velocity_north_m_s+hold->integral_north_m_s2;
-        acceleration_east=-POSITION_HOLD_VELOCITY_GAIN*hold->velocity_east_m_s+hold->integral_east_m_s2;
-        if (hold->horizontal_mode==HOLD_HORIZONTAL_POSITION && !hold->landing_active) {
-            acceleration_north-=POSITION_HOLD_POSITION_GAIN*hold->position_north_m;
-            acceleration_east-=POSITION_HOLD_POSITION_GAIN*hold->position_east_m;
-        }
-    }
-    int braking=hold->horizontal_mode!=HOLD_HORIZONTAL_POSITION || hold->landing_active;
-    float horizontal_limit=braking?POSITION_HOLD_BRAKE_MAX_ACCEL_M_S2:POSITION_HOLD_MAX_ACCEL_M_S2;
-    float acceleration_magnitude = hypotf(acceleration_north, acceleration_east);
-    if (acceleration_magnitude > horizontal_limit) {
-        float scale = horizontal_limit / acceleration_magnitude;
-        acceleration_north *= scale;
-        acceleration_east *= scale;
-    }
-    if (hold->landing_active && !bad_range) {
-        float near_scale=clip((height-.08f)/.07f,0.0f,1.0f);
-        acceleration_north*=near_scale;acceleration_east*=near_scale;
-    }
-    int level_recovery=hold->horizontal_config_fault ||
-        (hold->landing_active && vertical_cos<cosf(15.0f*DEG_TO_RAD));
-    if (level_recovery) acceleration_north=acceleration_east=0.0f;
-    if (braking && !level_recovery && step_dt>0.0f) {
-        float dn=acceleration_north-hold->horizontal_accel_m_s2[0];
-        float de=acceleration_east-hold->horizontal_accel_m_s2[1];
-        float delta=hypotf(dn,de),max_delta=POSITION_HOLD_BRAKE_JERK_M_S3*step_dt;
-        if (delta>max_delta) {
-            acceleration_north=hold->horizontal_accel_m_s2[0]+dn*max_delta/delta;
-            acceleration_east=hold->horizontal_accel_m_s2[1]+de*max_delta/delta;
-        }
-    }
-    if (hold->landed) acceleration_north=acceleration_east=0.0f;
-    hold->horizontal_accel_m_s2[0]=acceleration_north;
-    hold->horizontal_accel_m_s2[1]=acceleration_east;
+    /* Two independent feedback states. This compatibility coordinator owns
+     * estimation/landing policy and merges outputs; neither loop sends RC. */
+    const AltitudeFeedbackInput altitude_input = {
+        .target_height_m = hold->height_target_m,
+        .height_m = hold->height_m,
+        .speed_m_s = hold->vertical_speed_m_s,
+        .vertical_cos = vertical_cos,
+        .correction_dt_s = range_dt,
+        .step_dt_s = step_dt,
+        .battery_volts = msp->battery_volts,
+        .predicting = height_predicting,
+        .landing = hold->landing_active,
+        .landed = hold->landed,
+        .recovery_force_n = hold->recovery_thrust_n,
+        .landing_hover_force_n = hold->landing_hover_force_n,
+        .landing_settle_force_n = hold->landing_settle_force_n,
+        .landing_elapsed_s = (now_ms - hold->landing_started_ms) / 1000.0f,
+        .touchdown_settling = hold->landing_touchdown_since_ms &&
+                             now_ms - hold->landing_touchdown_since_ms >= 600,
+    };
+    altitude_feedback_step(&hold->altitude, &altitude_input);
+    const HorizontalFeedbackInput horizontal_input = {
+        .track_target = !hold->landing_active && !hold->horizontal_latched &&
+                        !hold->flow_bad_since_ms &&
+                        (hold->horizontal_mode == HOLD_HORIZONTAL_POSITION ||
+                         hold->horizontal_mode == HOLD_HORIZONTAL_VELOCITY),
+        .position_north_m = hold->position_north_m,
+        .position_east_m = hold->position_east_m,
+        .velocity_north_m_s = hold->velocity_north_m_s,
+        .velocity_east_m_s = hold->velocity_east_m_s,
+        .step_dt_s = step_dt,
+        .feedback_available = hold->horizontal_mode != HOLD_HORIZONTAL_LEVEL,
+        .hold_position = hold->horizontal_mode == HOLD_HORIZONTAL_POSITION &&
+                         !hold->landing_active,
+        .braking = hold->horizontal_mode == HOLD_HORIZONTAL_LEVEL ||
+                   hold->horizontal_mode == HOLD_HORIZONTAL_GRACE ||
+                   hold->horizontal_latched || hold->landing_active,
+        .level_required = hold->horizontal_config_fault ||
+            (hold->landing_active && vertical_cos < cosf(15.0f * DEG_TO_RAD)),
+        .landed = hold->landed,
+        .landing_scale = hold->landing_active && !bad_range ?
+                         clip((height-.08f)/.07f, 0.0f, 1.0f) : 1.0f,
+    };
+    horizontal_feedback_step(&hold->horizontal, &horizontal_input);
     /* INAV heading grows clockwise, opposite to the body gyro Z convention. */
     float target_yaw_rate = -POSITION_HOLD_YAW_GAIN * wrap_degrees(hold->yaw_hold_deg - msp->yaw_deg) * DEG_TO_RAD -
                       0.3f * msp->rates_rad_s[2];
@@ -853,44 +862,45 @@ static int position_hold_step_with_flow(PositionHold *hold, const Mtf02Sample *s
 
 int position_hold_step(PositionHold *hold, const Mtf02Sample *sample,
                        uint64_t now_ms, const MspClient *msp, unsigned alignment,
-                       float sensor_rotation_deg, float rates[3])
+                       float sensor_rotation_deg,
+                       float sensor_offset_forward_m, float sensor_offset_left_m,
+                       float rates[3])
 {
     return position_hold_step_with_flow(hold, sample, sample, now_ms, msp,
-                                        alignment, sensor_rotation_deg, rates);
+                                        alignment, sensor_rotation_deg,
+                                        sensor_offset_forward_m, sensor_offset_left_m,
+                                        rates);
 }
 
 int position_hold_step_prefiltered(PositionHold *hold, HoldPrefilter *pre,
                                    const Mtf02Sample *sample, uint64_t now_ms,
                                    const MspClient *msp, unsigned alignment,
-                                   float sensor_rotation_deg, float rates[3])
+                                   float sensor_rotation_deg,
+                                   float sensor_offset_forward_m, float sensor_offset_left_m,
+                                   float rates[3])
 {
     if (!hold || !rates) return -1;
     const Mtf02Sample *flow = pre ? &pre->matched_flow : sample;
     int was_active = hold->active;
     if (was_active && pre)
         position_hold_sync_prefilter(hold, pre, flow, now_ms);
-    if (position_hold_step_with_flow(hold, sample, flow, now_ms, msp, alignment, sensor_rotation_deg, rates))
+    if (position_hold_step_with_flow(hold, sample, flow, now_ms, msp, alignment,
+                                     sensor_rotation_deg, sensor_offset_forward_m,
+                                     sensor_offset_left_m, rates))
         return -1;
     if (!was_active && hold->active && pre) {
         position_hold_apply_prefilter(hold, pre, now_ms, msp);
         /* Recompute first-frame attitude rate commands if entry switched to
          * awaiting_flow_entry (level target) or seeded prefiltered velocity. */
-        float an = 0.0f, ae = 0.0f;
-        if (hold->horizontal_mode == HOLD_HORIZONTAL_POSITION) {
-            an = -POSITION_HOLD_POSITION_GAIN * hold->position_north_m -
-                 POSITION_HOLD_VELOCITY_GAIN * hold->velocity_north_m_s +
-                 hold->integral_north_m_s2;
-            ae = -POSITION_HOLD_POSITION_GAIN * hold->position_east_m -
-                 POSITION_HOLD_VELOCITY_GAIN * hold->velocity_east_m_s +
-                 hold->integral_east_m_s2;
-            float mag = hypotf(an, ae);
-            if (mag > POSITION_HOLD_MAX_ACCEL_M_S2) {
-                float sc = POSITION_HOLD_MAX_ACCEL_M_S2 / mag;
-                an *= sc;
-                ae *= sc;
-            }
-        }
-        hold->horizontal_accel_m_s2[0]=an;hold->horizontal_accel_m_s2[1]=ae;
+        const HorizontalFeedbackInput entry_input = {
+            .position_north_m = hold->position_north_m,
+            .position_east_m = hold->position_east_m,
+            .velocity_north_m_s = hold->velocity_north_m_s,
+            .velocity_east_m_s = hold->velocity_east_m_s,
+            .feedback_available = hold->horizontal_mode == HOLD_HORIZONTAL_POSITION,
+            .hold_position = 1, .landing_scale = 1.0f,
+        };
+        horizontal_feedback_step(&hold->horizontal, &entry_input);
         horizontal_rates(hold,msp,now_ms,rates);
     } else if (was_active && pre) {
         position_hold_sync_prefilter(hold, pre, flow, now_ms);

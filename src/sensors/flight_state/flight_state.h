@@ -14,9 +14,10 @@ int flight_state_read(msp_client_t *client, FlightState *state);
 int flight_state_from_snapshot(const msp_snapshot_t *snapshot,
                                FlightState *state);
 
-/* Read only the optional MSP_RAW_IMU acceleration sample. Failure clears the
- * acceleration validity flag without invalidating a valid attitude sample. */
-int flight_state_read_accel(msp_client_t *client, FlightState *state,
-                            uint64_t timestamp_us);
+/* Read only the optional MSP_RAW_IMU acceleration sample in raw LSB units.
+ * Success stamps CLOCK_MONOTONIC after reception, NOT the physical IMU sample
+ * time. Failure clears acceleration validity and timestamp without invalidating
+ * a valid attitude sample. No caller-supplied pre-read timestamp is accepted. */
+int flight_state_read_accel(msp_client_t *client, FlightState *state);
 
 #endif
