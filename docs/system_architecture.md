@@ -225,3 +225,11 @@ TAKEOFF_CHECK
 `target_monitor`、`search_coordinator` 和 `target_research` 按新版策略分别负责事实监测、搜索协议协调及获准后的搜索动作。搜索目的 A/B/C 在同一活动请求中保持，只有明确批准的转换事件改变目的；重新授权不新建请求、不重置总期限。当前动作限定为保持位置/高度和偏航扫描，允许集合与后续扩大预留接口。
 
 这些是 zzp 本地功能及必要的公共接口变更，不代表完整起飞/出库、MissionSelector、SafetySupervisor、RecoveryManager、目标关联或实机控制已经实现。公共接口与运行时变更应与负责人单独审查。详见 [`target_search_implementation.md`](target_search_implementation.md)。
+
+## 9. 启动协议与视觉分层
+
+红灯检测通过共享CameraFrame写入 `SensorSnapshot.raw_vision`；独立关联/质量提供者及采集时航向上下文经target_vision_adapter生成搜索 `vision`。两层分别保存，检测成立不等于身份可信或允许交接。运行时依次执行公共上下文、原始视觉、搜索适配、常驻观察、任务、最终公共仲裁和唯一发送。
+
+StartupSession与ApplicationSupervisor属于应用生命周期及协议层。会话计时独立于传感器读取成败，事件经当前实例许可校验并完成异步防重跑记录后才可派发。OBSERVE不调用考核观察或任务。监督器把运行时错误交给公共fault_step，不替代SafetySupervisor或RecoveryManager。
+
+Linux入口首先取得全运行期设备锁；退出需公共层确认落地解锁且动作结束或独立接管，并等待线程、设备和存储工作线程停止。公共实机提供者尚未接齐时默认绑定拒绝运行。接口和主机验证见[中期启动实现](midterm_startup_implementation.md)。

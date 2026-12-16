@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include "target_search.h"
 #include "midterm_assessment_types.h"
+#include "vision_observation.h"
+#include "startup_state.h"
+#include "target_vision_context.h"
 
 #define FLIGHT_GYRO_HISTORY_MAX 32u
 
@@ -24,6 +27,7 @@ typedef struct {
     uint32_t stride;
     uint32_t format;
     uint8_t valid;
+    VisionSource source;
 } CameraFrame;
 
 typedef struct {
@@ -72,9 +76,13 @@ typedef struct {
     /* Enriched by a shared context provider, never filled by sensor drivers. */
     TargetSearchContext search;
     TargetVisionResult vision;
+    VisionObservation raw_vision;
     TargetMonitorReport target_observation;
     TargetSearchCoordination search_coordination;
     MidtermPublicState assessment;
+    StartupReadiness startup;
+    TargetVisionFrameContext vision_frame;
+    TargetVisionAdapterIssue vision_issue;
 } SensorSnapshot;
 
 typedef struct {

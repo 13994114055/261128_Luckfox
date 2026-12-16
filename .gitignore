@@ -65,6 +65,7 @@ output/
 *.png
 *.yuv
 *.nv12
+!/tests/fixtures/red_lamp/*.nv12
 *.h264
 *.h265
 
@@ -84,6 +85,8 @@ downloads/
 *.bin
 
 # Local test artifacts
+/tests/*_test
+/tests/flight_entry
 coverage/
 pytest_cache/
 __pycache__/

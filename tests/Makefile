@@ -3,6 +3,13 @@ CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_DEFAULT_SOURCE
 CPPFLAGS += -I../src/platform/camera -I../src/sensors/mtf02 -I../include/interfaces -I../include/transport/msp
 TARGET_SEARCH_SOURCES = ../src/mission/target_search_common.c ../src/mission/target_monitor.c ../src/mission/search_coordinator.c ../src/mission/target_research.c ../src/mission/target_search_service.c
 MIDTERM_SOURCES = ../src/mission/midterm_assessment.c $(TARGET_SEARCH_SOURCES) ../src/mission/flight_runtime.c ../src/mission/mission_task.c
+STARTUP_SOURCES = ../src/app/mission_startup.c ../src/app/startup_store_file.c ../src/mission/target_search_common.c
+VISION_CPPFLAGS = -I../src/perception -I../src/perception/red_lamp
+VISION_FIXTURE_FLAGS = -DVISION_WIDTH=320 -DVISION_HEIGHT=240 -DVISION_Y_SCALE=1.0f
+RED_LAMP_CORE = ../src/perception/red_lamp/vision.c
+RED_LAMP_PROVIDER = ../src/perception/red_lamp_vision.c $(RED_LAMP_CORE) ../src/platform/camera/raw10.c
+
+all: mission_startup_test target_vision_adapter_test application_supervisor_test startup_file_store_test red_lamp_detector_test red_lamp_raw10_test red_lamp_vision_test red_lamp_vision_320_test flight_entry
 
 .PHONY: all clean
 all: mtf02_test raw10_test doorframe_profile_test impact_detector_test impact_recovery_test position_hold_adapter_test msp2_proto_test msp_tele_test msp_control_output_test mission_task_test flight_runtime_test target_monitor_test target_research_test target_search_runtime_test midterm_assessment_test flight_state_snapshot_test sensor_manager_test transport_compile_test sensor_manager_compile_test flight_app_compile_test camera_provider_compile_test
@@ -12,6 +19,42 @@ mtf02_test: unit/mtf02_test.c ../src/sensors/mtf02/mtf02.c
 
 raw10_test: unit/raw10_test.c ../src/platform/camera/raw10.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ -lm
+
+mission_startup_test: unit/mission_startup_test.c $(STARTUP_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/app -I../src/mission -pthread -o $@ $^ -lm
+
+target_vision_adapter_test: unit/target_vision_adapter_test.c ../src/perception/target_vision_adapter.c ../src/mission/target_search_common.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) -I../src/mission -o $@ $^ -lm
+
+application_supervisor_test: unit/application_supervisor_test.c ../src/app/application_supervisor.c ../src/app/mission_startup.c ../src/perception/target_vision_adapter.c $(MIDTERM_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) -I../src/app -I../src/mission -o $@ $^ -lm
+
+startup_file_store_test: unit/startup_file_store_test.c $(STARTUP_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/app -I../src/mission -pthread -o $@ $^ -lm
+
+flight_entry: ../apps/flight/main.c ../src/app/application_supervisor.c ../src/app/mission_startup.c ../src/app/startup_store_file.c $(MIDTERM_SOURCES)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I../include/app -I../src/app -I../src/mission -pthread -o $@ $^ -lm
+
+red_lamp_detector_test: unit/red_lamp_detector_test.c $(RED_LAMP_CORE)
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) $(VISION_FIXTURE_FLAGS) -o $@ $^ -lm
+
+red_lamp_raw10_test: unit/red_lamp_raw10_test.c $(RED_LAMP_CORE) ../src/platform/camera/raw10.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) $(VISION_FIXTURE_FLAGS) -o $@ $^ -lm
+
+red_lamp_vision_test: unit/red_lamp_vision_test.c $(RED_LAMP_PROVIDER) ../src/mission/flight_runtime.c ../src/mission/mission_task.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) -o $@ $^ -lm
+
+red_lamp_vision_320_test: unit/red_lamp_vision_test.c $(RED_LAMP_PROVIDER) ../src/mission/flight_runtime.c ../src/mission/mission_task.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(VISION_CPPFLAGS) $(VISION_FIXTURE_FLAGS) -o $@ $^ -lm
+
+.PHONY: clean_startup red_lamp_fixture_test
+red_lamp_fixture_test: red_lamp_detector_test red_lamp_raw10_test
+	./red_lamp_raw10_test fixtures/red_lamp/sc3336-320x240.raw10
+	@for sample in fixtures/red_lamp/*.nv12; do ./red_lamp_detector_test $$sample 0 || exit 1; done
+
+clean: clean_startup
+clean_startup:
+	rm -f mission_startup_test target_vision_adapter_test application_supervisor_test startup_file_store_test red_lamp_detector_test red_lamp_raw10_test red_lamp_vision_test red_lamp_vision_320_test flight_entry
 
 doorframe_profile_test: unit/doorframe_profile_test.c ../src/mission/doorframe_profile.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I../src/mission -o $@ $^ -lm

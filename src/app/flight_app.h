@@ -12,6 +12,9 @@ typedef struct {
     FlightRuntime runtime;
 } FlightApp;
 
+int flight_app_set_vision_provider(FlightApp *app, void *context, flight_vision_update_fn update);
+int flight_app_set_target_vision_adapter(FlightApp *app, void *context, flight_vision_update_fn update);
+
 /* Bind already-initialized hardware owners, a task, and explicit RC mapping.
  * This function does not open devices or change FC configuration. task may be
  * NULL for boot-time observation; install an observer before stepping then. */

@@ -1,0 +1,96 @@
+{
+  "source_package": "drone_vision_extract",
+  "source_project": "rmuc_drone-feat-gnc21-optimizations",
+  "license_note": "The supplied extraction has no separate license file; source attribution is retained and no new license grant is asserted.",
+  "changes": [
+    "Retain red lamp matching thresholds and scalar/NEON algorithms.",
+    "Default dimensions 640x480 and Y scale 1.0; source regression tests compile as 320x240.",
+    "Detection data moved to the shared observation interface without changing field meanings.",
+    "Add null-argument checks and function comments; adapter validates buffers and freshness."
+  ],
+  "reused": [
+    "src/platform/camera/raw10.c",
+    "src/platform/camera/raw10.h"
+  ],
+  "excluded": [
+    "camera_model.c",
+    "camera_model.h",
+    "hardware_config.h",
+    "flight policy/model weights",
+    "source capture threads and control code"
+  ],
+  "files": [
+    {
+      "source": "onboard/vision.c",
+      "source_sha256": "3478f6120817769363a05830e46b3f4ef09cf405d382b635143be4c31285c6ec",
+      "integrated": "src/perception/red_lamp/vision.c",
+      "integrated_sha256": "2acebea637a06b61cba812b3eea45b6ba12b1e902bd905aef3e1d0cb3ff60d28"
+    },
+    {
+      "source": "onboard/vision.h",
+      "source_sha256": "b0e3a1310c55c919f8aa7c0c3bc5e07cd7581c62988b0b5dffc2fef5a9e8f906",
+      "integrated": "src/perception/red_lamp/vision.h",
+      "integrated_sha256": "f44774ec48096bf0ccd74e53ee0ac4660832074ede46db8c632735c1a41c7220"
+    },
+    {
+      "source": "onboard/vision_test.c",
+      "source_sha256": "365b0475633f34aa7084f8c86613aeb0925a4840efe5b296a4b1928d30d82bdf",
+      "integrated": "tests/unit/red_lamp_detector_test.c",
+      "integrated_sha256": "365b0475633f34aa7084f8c86613aeb0925a4840efe5b296a4b1928d30d82bdf"
+    },
+    {
+      "source": "onboard/raw10_test.c",
+      "source_sha256": "c9315253dc23c3c30de7e19ec6079e10c782567fd819eb8bd050e122cdd4948d",
+      "integrated": "tests/unit/red_lamp_raw10_test.c",
+      "integrated_sha256": "c9315253dc23c3c30de7e19ec6079e10c782567fd819eb8bd050e122cdd4948d"
+    },
+    {
+      "source": "onboard/fixtures/high_roll_shear.nv12",
+      "source_sha256": "7db505ef94828797776c379618ca0b14c8e85b6df8317d81157aac68197c766e",
+      "integrated": "tests/fixtures/red_lamp/high_roll_shear.nv12",
+      "integrated_sha256": "7db505ef94828797776c379618ca0b14c8e85b6df8317d81157aac68197c766e"
+    },
+    {
+      "source": "onboard/fixtures/lamp_samples-000.nv12",
+      "source_sha256": "5e264e20b3c2a4066494d1cb550a91528a2c6de3f1caa37ba64a9d9c017b8bfd",
+      "integrated": "tests/fixtures/red_lamp/lamp_samples-000.nv12",
+      "integrated_sha256": "5e264e20b3c2a4066494d1cb550a91528a2c6de3f1caa37ba64a9d9c017b8bfd"
+    },
+    {
+      "source": "onboard/fixtures/lamp_samples-045.nv12",
+      "source_sha256": "70ff0c925591e2b2d158b34ade48eba444abbdb7c93f306ef56f573f7d58170a",
+      "integrated": "tests/fixtures/red_lamp/lamp_samples-045.nv12",
+      "integrated_sha256": "70ff0c925591e2b2d158b34ade48eba444abbdb7c93f306ef56f573f7d58170a"
+    },
+    {
+      "source": "onboard/fixtures/lamp_samples-089.nv12",
+      "source_sha256": "68740a6694ad0905310204c34c07c1cee2f5f37a0468720ee21d876258c68efd",
+      "integrated": "tests/fixtures/red_lamp/lamp_samples-089.nv12",
+      "integrated_sha256": "68740a6694ad0905310204c34c07c1cee2f5f37a0468720ee21d876258c68efd"
+    },
+    {
+      "source": "onboard/fixtures/sc3336-320x240.raw10",
+      "source_sha256": "6719571337cde130730b59bdc191bbadf270af67a0a211730b45724476aa0895",
+      "integrated": "tests/fixtures/red_lamp/sc3336-320x240.raw10",
+      "integrated_sha256": "6719571337cde130730b59bdc191bbadf270af67a0a211730b45724476aa0895"
+    },
+    {
+      "source": "onboard/fixtures/tilt_samples-000.nv12",
+      "source_sha256": "6e75c35e27a5fcd8e72be94957454d669367fd67ca622ac34e6c4b5ee3787536",
+      "integrated": "tests/fixtures/red_lamp/tilt_samples-000.nv12",
+      "integrated_sha256": "6e75c35e27a5fcd8e72be94957454d669367fd67ca622ac34e6c4b5ee3787536"
+    },
+    {
+      "source": "onboard/fixtures/tilt_samples-045.nv12",
+      "source_sha256": "ae06491abe7d4bb1c818cbbec469cb086dd5b99425afeb698761e27ed68a7cb4",
+      "integrated": "tests/fixtures/red_lamp/tilt_samples-045.nv12",
+      "integrated_sha256": "ae06491abe7d4bb1c818cbbec469cb086dd5b99425afeb698761e27ed68a7cb4"
+    },
+    {
+      "source": "onboard/fixtures/tilt_samples-089.nv12",
+      "source_sha256": "58ab4953d51e6a9e9df881b960cd14862a3e7f1ba73566206f4babb14dd3e7a3",
+      "integrated": "tests/fixtures/red_lamp/tilt_samples-089.nv12",
+      "integrated_sha256": "58ab4953d51e6a9e9df881b960cd14862a3e7f1ba73566206f4babb14dd3e7a3"
+    }
+  ]
+}

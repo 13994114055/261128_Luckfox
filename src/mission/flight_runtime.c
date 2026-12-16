@@ -2,6 +2,27 @@
 
 #include <string.h>
 
+/* Bind the raw-image producer without sharing the policy callback context. */
+int flight_runtime_set_vision_provider(FlightRuntime *r, void *c, flight_vision_update_fn f)
+{ if (!r) return -1; r->vision_context=c; r->update_vision=f; return 0; }
+
+/* Association is distinct from both detection and resident mission observation. */
+int flight_runtime_set_target_vision_adapter(FlightRuntime *r, void *c, flight_vision_update_fn f)
+{ if (!r) return -1; r->adapter_context=c; r->update_target_vision=f; return 0; }
+
+/* Refresh the same monotonic domain after potentially slow capture/detection. */
+int flight_runtime_set_clock(FlightRuntime *r, void *c, flight_time_read_fn f)
+{ if (!r) return -1; r->clock_context=c;r->read_clock=f;return 0; }
+
+/* Never move a tick clock backwards or stamp future results as current. */
+static int refresh_clock(FlightRuntime *r, uint64_t *now)
+{
+    if (!r->read_clock) return 0;
+    uint64_t t=r->read_clock(r->clock_context);
+    if (!t || t<*now) return -1;
+    *now=t;return 0;
+}
+
 /* Bind common context, resident observation and final arbitration. Legacy direct
  * intents remain compatible with a zero-initialized runtime and no requests. */
 int flight_runtime_set_policy(FlightRuntime *r, void *context,
@@ -34,8 +55,14 @@ int flight_runtime_step(FlightRuntime *runtime,
     mission_step_output_reset(output, now_us);
     if (runtime->read_snapshot(runtime->sensor_context, &snapshot, now_us) != 0)
         return -2;
+    if (refresh_clock(runtime,&now_us)) return -11;
     if (runtime->update_context &&
         runtime->update_context(runtime->policy_context, &snapshot, now_us) != 0) return -6;
+    if (runtime->update_vision && runtime->update_vision(runtime->vision_context, &snapshot, now_us)) return -9;
+    if (refresh_clock(runtime,&now_us)) return -11;
+    if (runtime->update_target_vision && runtime->update_target_vision(runtime->adapter_context, &snapshot, now_us)) return -10;
+    if (refresh_clock(runtime,&now_us)) return -11;
+    output->timestamp_us=now_us;
     if (runtime->observe &&
         runtime->observe(runtime->policy_context, &snapshot, now_us) != 0) return -8;
     if (runtime->task.step && mission_task_step(&runtime->task, &snapshot, now_us, output) != 0)

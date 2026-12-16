@@ -210,5 +210,6 @@ int v4l2_raw10_read(void *context, CameraFrame *frame)
     frame->stride = camera->stride;
     frame->format = camera->pixel_format;
     frame->valid = 1;
+    frame->source = VISION_SOURCE_LIVE;
     return 0;
 }

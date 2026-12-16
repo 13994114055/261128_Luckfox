@@ -15,6 +15,8 @@ typedef int (*flight_context_update_fn)(void *context, SensorSnapshot *snapshot,
                                         uint64_t now_us);
 /* Always runs before the selected task, including executor and safety tasks. */
 typedef int (*flight_observe_fn)(void *context, SensorSnapshot *snapshot, uint64_t now_us);
+typedef int (*flight_vision_update_fn)(void *context, SensorSnapshot *snapshot, uint64_t now_us);
+typedef uint64_t (*flight_time_read_fn)(void *context);
 /* Public control/health/recovery arbitration has final authority. Invalid output
  * suppresses sending. Failure never falls back to an unarbitrated task intent. */
 typedef int (*flight_output_resolve_fn)(void *context, const SensorSnapshot *snapshot,
@@ -31,7 +33,16 @@ typedef struct {
     flight_context_update_fn update_context;
     flight_observe_fn observe;
     flight_output_resolve_fn resolve_output;
+    void *vision_context, *adapter_context;
+    flight_vision_update_fn update_vision, update_target_vision;
+    void *clock_context;
+    flight_time_read_fn read_clock;
 } FlightRuntime;
+
+/* Separate data-only stages: raw pixels first, associated search evidence next. */
+int flight_runtime_set_vision_provider(FlightRuntime *runtime, void *context, flight_vision_update_fn update);
+int flight_runtime_set_target_vision_adapter(FlightRuntime *runtime, void *context, flight_vision_update_fn update);
+int flight_runtime_set_clock(FlightRuntime *, void *, flight_time_read_fn);
 
 /* Bind optional shared hooks; structures must be zero-initialized by callers. */
 int flight_runtime_set_policy(FlightRuntime *runtime, void *context,

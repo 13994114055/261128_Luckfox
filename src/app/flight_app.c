@@ -2,6 +2,14 @@
 
 #include <string.h>
 
+/* Register the shared raw detector; device ownership remains with SensorManager. */
+int flight_app_set_vision_provider(FlightApp *a, void *c, flight_vision_update_fn f)
+{ return a ? flight_runtime_set_vision_provider(&a->runtime,c,f) : -1; }
+
+/* Register associated/quality-checked search evidence as a separate stage. */
+int flight_app_set_target_vision_adapter(FlightApp *a, void *c, flight_vision_update_fn f)
+{ return a ? flight_runtime_set_target_vision_adapter(&a->runtime,c,f) : -1; }
+
 static int read_snapshot(void *context, SensorSnapshot *snapshot,
                          uint64_t now_us)
 {
